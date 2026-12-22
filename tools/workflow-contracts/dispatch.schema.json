@@ -1,0 +1,100 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "enum": [
+        1
+      ]
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "job_id": {
+      "type": "string"
+    },
+    "stage_id": {
+      "type": "string"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "phase": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "prompt": {
+      "type": "string"
+    },
+    "resume_position": {
+      "type": "string"
+    },
+    "requires_fresh_context": {
+      "type": "boolean"
+    },
+    "media_disclosure": {
+      "type": "string",
+      "enum": [
+        "TEXT_METADATA_ONLY"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "task_id",
+    "job_id",
+    "stage_id",
+    "owner",
+    "kind",
+    "phase",
+    "version",
+    "inputs",
+    "outputs",
+    "dependencies",
+    "prompt",
+    "resume_position",
+    "requires_fresh_context",
+    "media_disclosure"
+  ],
+  "additionalProperties": false
+}

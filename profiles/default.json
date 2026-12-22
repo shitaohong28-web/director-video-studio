@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "profile_id": "default",
+  "version": "2.1.0",
+  "preferences": {
+    "genres": ["general"],
+    "max_cost": 0,
+    "provider": "disabled",
+    "agent_strategy": "specialist-when-needed",
+    "max_revision_rounds": 2
+  },
+  "rule_index": []
+}

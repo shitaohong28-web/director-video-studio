@@ -1,0 +1,73 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "enum": [
+        1
+      ]
+    },
+    "before_media_sha256": {
+      "type": "string"
+    },
+    "after_media_sha256": {
+      "type": "string"
+    },
+    "before_plan_sha256": {
+      "type": "string"
+    },
+    "after_plan_sha256": {
+      "type": "string"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "before_range": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "after_range": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "operation": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "authenticity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "before_range",
+          "after_range",
+          "operation",
+          "description",
+          "authenticity"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "before_media_sha256",
+    "after_media_sha256",
+    "before_plan_sha256",
+    "after_plan_sha256",
+    "changes"
+  ],
+  "additionalProperties": false
+}

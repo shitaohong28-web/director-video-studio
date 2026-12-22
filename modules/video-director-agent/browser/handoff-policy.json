@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "browser": "Microsoft Edge",
+  "human_first": true,
+  "target_opened_by": "human_user",
+  "takeover_statement": "接管",
+  "cdp_bind": "127.0.0.1",
+  "dedicated_profile_only": true,
+  "agent_target_navigation": false,
+  "agent_refresh": false,
+  "automatic_reconnect": false,
+  "automatic_restart": false,
+  "profile_rotation": false,
+  "other_browser_fallback": false,
+  "foreground_capture": false,
+  "desktop_audio": false,
+  "source_human_sync_review_required": true,
+  "final_human_approval_required": true
+}

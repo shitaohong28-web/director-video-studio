@@ -1,0 +1,494 @@
+[
+  {
+    "id": "promise-payoff",
+    "tags": [
+      "callback",
+      "documentary",
+      "choice"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "nolan-bafta-2017",
+      "johnny-brighttrip-outline"
+    ],
+    "principle": "Track a specific opening promise and its later change/payoff.",
+    "applicable_when": "Cold open poses a concrete decision or relationship.",
+    "counterexamples": "Do not repeat the whole opening merely to create a callback.",
+    "review_question": "What new meaning does the return provide?",
+    "evidence_needed": [
+      "actual opening and payoff cues/frames",
+      "source chronology"
+    ],
+    "confidence": "craft_source + conditional transfer hypothesis",
+    "not_creator_imitation": true
+  },
+  {
+    "id": "hold-performance",
+    "tags": [
+      "interview",
+      "silence",
+      "grief"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "fincher-dga-performance-2013",
+      "scorsese-schoonmaker-filmcomment",
+      "villeneuve-awardsdaily-2017"
+    ],
+    "principle": "Preserve a hold while thought, pressure or reaction actually develops.",
+    "applicable_when": "Observable change in face/voice or earned dramatic buildup.",
+    "counterexamples": "A static shot with repetitive information may be dull.",
+    "review_question": "What would a cut remove besides time?",
+    "evidence_needed": [
+      "continuous audio/visual excerpt",
+      "turning point and payoff"
+    ],
+    "confidence": "craft_source + conditional transfer hypothesis",
+    "not_creator_imitation": true
+  },
+  {
+    "id": "sound-without-false-resolution",
+    "tags": [
+      "uncertainty",
+      "ending",
+      "silence"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "fincher-dga-sound-2009",
+      "villeneuve-awardsdaily-2017"
+    ],
+    "principle": "Sound should reflect the real degree of emotional resolution.",
+    "applicable_when": "Ending acknowledges continuing uncertainty.",
+    "counterexamples": "Do not ban music universally; legitimate tonal transitions can need it.",
+    "review_question": "Does sound promise closure the subject does not claim?",
+    "evidence_needed": [
+      "actual mix heard",
+      "final complete answer"
+    ],
+    "confidence": "craft_source + conditional transfer hypothesis",
+    "not_creator_imitation": true
+  },
+  {
+    "id": "archive-as-evidence",
+    "tags": [
+      "archive",
+      "documentary",
+      "interview"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "johnny-brighttrip-outline"
+    ],
+    "principle": "An archive should clarify the current story or serve as evidence.",
+    "applicable_when": "An image has verifiable identity/date and a semantic relation.",
+    "counterexamples": "Archival insertion can hide a valuable live reaction.",
+    "review_question": "What does the image add that the face cannot?",
+    "evidence_needed": [
+      "actual archive frame and source provenance",
+      "current speech and reaction"
+    ],
+    "confidence": "craft_source + conditional transfer hypothesis",
+    "not_creator_imitation": true
+  },
+  {
+    "id": "nonlinear-with-orientation",
+    "tags": [
+      "nonlinear",
+      "choice",
+      "callback"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "nolan-bafta-2017"
+    ],
+    "principle": "Reveal out of chronology only when it changes an audience question and preserves factual orientation.",
+    "applicable_when": "Time jump provides contrast or meaningful reinterpretation.",
+    "counterexamples": "Reordering adjacent grief and career clips can fabricate cause.",
+    "review_question": "Can the viewer state when and why the time jumps?",
+    "evidence_needed": [
+      "chapter cues and actual output",
+      "original source chronology"
+    ],
+    "confidence": "craft_source + conditional transfer hypothesis",
+    "not_creator_imitation": true
+  },
+  {
+    "id": "buildup-before-compression",
+    "tags": [
+      "interview",
+      "pacing",
+      "choice"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "scorsese-schoonmaker-filmcomment"
+    ],
+    "principle": "Judge long setup by its changing stakes and eventual consequence.",
+    "applicable_when": "A concrete turning point transforms the preceding buildup.",
+    "counterexamples": "Repeated thesis with no new action or consequence is not escalation.",
+    "review_question": "Does each retained beat change expectation?",
+    "evidence_needed": [
+      "cue-level event/action/consequence map",
+      "local continuous excerpt"
+    ],
+    "confidence": "craft_source + conditional transfer hypothesis",
+    "not_creator_imitation": true
+  },
+  {
+    "id": "v3-nolan_information_pov",
+    "tags": [
+      "information_order",
+      "subjective_pov",
+      "time_structure",
+      "interview_context"
+    ],
+    "avoid_tags": [
+      "factual_chronology_required",
+      "context_cannot_be_delayed"
+    ],
+    "reference_ids": [
+      "v3-source-nolan_information_pov"
+    ],
+    "principle": "可把观众何时理解背景作为剪辑决策，但人物纪录片的事实次序、限定条件和解释权优先；不把逆序当默认风格。",
+    "applicable_when": "Relevant only when information_order, subjective_pov, time_structure, interview_context matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "关键事实、否定、澄清或反证被延迟后会误导人物立场时，按事实关系直接交代。",
+      "受访者本就清晰按时间讲述且已有张力时，保留顺序；不为制造谜题拆散完整回答。"
+    ],
+    "operating_principles": [
+      "在既有 Plan 中区分事件实际时间、人物当时所知、采访时的回顾；任何重排保留来源位置和前后依赖。",
+      "切换时期时用必要且短的时间提示或中文衔接，接着回到受访者原声；不得让旁白替代其关键解释。",
+      "以观众播放顺序检查信息是否足够理解每个决定及后果；若悬念依赖隐藏重要上下文，撤销该重排。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Bowman 询问结构是否让观众缺少主人公同样缺少的信息；Nolan 确认，说明逆序令观众不知道刚发生了什么，并强调按预定放映顺序查看素材。",
+      "PDF 印刷页 3–4，Memento 的主观视角、逆序与观众知情；已读实际段落及问答上下文，未观看所列 clip。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-villeneuve_space_atmosphere",
+    "tags": [
+      "space",
+      "atmosphere",
+      "semantic_broll",
+      "environment_sound",
+      "character_in_context"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "v3-source-villeneuve_space_atmosphere"
+    ],
+    "principle": "在已有且获授权的素材中寻找与当下原声语义相关的真实场所、距离、物件或环境声；空间必须帮助理解人物，不能只增加气氛。",
+    "applicable_when": "Relevant only when space, atmosphere, semantic_broll, environment_sound, character_in_context matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "没有与人物或当前语义可靠关联的空间素材时，继续保留访谈画面。",
+      "为了显得宏大而插入陌生沙漠、空城或慢镜，会暗示未经证实的地点和情绪；不采用。",
+      "关键论证仍未讲清时，空镜不能替代完整表达。"
+    ],
+    "operating_principles": [
+      "每个环境或物件镜头在既有 Plan 写明所对应的原声语义、出处及能证明的关联；不成立即不用。",
+      "有意义的句后停顿可留给人物或相关空间；长度随真实表达判断，不设统一空镜秒数。",
+      "优先保留原场景真实环境声；外来音效不得让观众误认作当时现场记录。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Villeneuve 从童年凝视地平线谈起，把沙漠的空旷、寂静和巨大尺度描述为内心的镜面，并说明将人物置于这样的空间以放大其内在旅程。",
+      "开头关于沙漠、地平线、寂静、尺度与人物心理的实际问答及后续创作背景。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-spielberg_emotional_pov",
+    "tags": [
+      "empathy",
+      "character",
+      "stakes",
+      "original_voice",
+      "longform_interview"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "v3-source-spielberg_emotional_pov"
+    ],
+    "principle": "人物纪录片先让本人说清当时想要什么、面临什么选择、承担什么后果，再补必要背景；情感从经历中显现。",
+    "applicable_when": "Relevant only when empathy, character, stakes, original_voice, longform_interview matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "不能把复杂人物预设为英雄、受害者或励志样本，也不能删除与设定不符的真实材料。",
+      "没有原话或证据支持的心理活动不能由中文旁白代说；公共事实说明与人物自述应可区分。"
+    ],
+    "operating_principles": [
+      "围绕完整的处境—选择—后果关系选择原声，保留改变其含义的问题、限定与自我修正。",
+      "人物的反应只使用同一真实语境的素材；不以别处表情拼成对当前事件的态度。",
+      "中文解释只填补人物身份、必要事实和段落衔接的缺口，随后把主体表达交还受访者。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Spielberg 说通过人物的语言和经历让观众产生共情；谈 War of the Worlds 时，解释为何选择父亲救孩子的视角；结尾把自己的职责描述为拉近观众与故事经验的距离。",
+      "关于 The Color Purple、War of the Worlds 视角选择及最后 storytelling lesson 的实际回答。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-spielberg_selective_closeness",
+    "tags": [
+      "shot_scale",
+      "visual_emphasis",
+      "reaction",
+      "emotional_transition"
+    ],
+    "avoid_tags": [
+      "reaction_not_available",
+      "source_crop_limited"
+    ],
+    "reference_ids": [
+      "v3-source-spielberg_selective_closeness"
+    ],
+    "principle": "用已有素材的景别与观察距离帮助观众读懂人物；不把数字放大或持续推近当成自动制造情绪的手段。",
+    "applicable_when": "Relevant only when shot_scale, visual_emphasis, reaction, emotional_transition matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "原始访谈仅有一个可用景别时，不伪造多机位或强行裁切。",
+      "为整齐而裁掉手势、同伴反应或环境关系，会损失信息；应保留更完整画面。"
+    ],
+    "operating_principles": [
+      "每次景别变化指向可说明的变化：事实揭示、人物理解、关系变化或必要可读性。",
+      "重要表达与其后的真实反应可以连续保留，不按固定句长切镜。",
+      "仅在素材质量和授权允许时做克制裁切，并核对手势、字幕安全区和语义是否仍完整。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Spielberg 回顾从电视中学到的反面经验，并以 Paths of Glory 为例说明：紧特写少，用到时才有意义。",
+      "关于风格与影响的问答，尤其末段关于紧特写的实际文字；未采用其 UFO 陈述作为事实。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-fincher_invisible_precision",
+    "tags": [
+      "precision",
+      "stabilization",
+      "continuity",
+      "audio_visual_sync",
+      "delta_qa"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "v3-source-fincher_invisible_precision"
+    ],
+    "principle": "先修复会打断理解的技术问题，保持原始表情、动作、原声和事实；技术整洁服从纪实真实性。",
+    "applicable_when": "Relevant only when precision, stabilization, continuity, audio_visual_sync, delta_qa matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "原始手持震动有现场价值，或稳定会扭曲脸、手、背景时，保留原状或不用该处理。",
+      "导演在虚构片中提到的眼部、美容、背景修改不作为人物纪实授权。"
+    ],
+    "operating_principles": [
+      "只处理已识别的干扰，如意外跳动、音画偏移、无意音量断裂；先确定问题再选择处理。",
+      "处理后检查受影响范围的人脸、口型、手势、画面边缘和相邻接点；通过后不机械重跑全片。",
+      "任何修复不得改变人物语气、事实内容或反应时间；无法可靠核验则保留待人审。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Fincher 说会逐帧处理机位运动，希望观众忘记摄影机由人在移动；后面说明剪辑、声音乃至稳定都服务观众的感受。",
+      "实际读取稳定、剪辑合作、音效与感觉的问答；没有观看影片或接受其虚构电影修饰做法作为纪录片规范。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-fincher_motivated_consistency",
+    "tags": [
+      "consistency",
+      "motivated_camera",
+      "ensemble",
+      "longform",
+      "performance_priority"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "v3-source-fincher_motivated_consistency"
+    ],
+    "principle": "多段访谈或多人协作时，在既有 Plan 中统一少量关键表达规则；统一不等于把不同年代与场所伪装成同一次记录。",
+    "applicable_when": "Relevant only when consistency, motivated_camera, ensemble, longform, performance_priority matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "来源包含剧集协作者的记忆，不能把 Foley 的转述当作 Fincher 逐字原话或其所有作品的普遍禁令。",
+      "真实采访现场必要的手持、临时反应、不同来源画质不应为了风格统一而删掉。"
+    ],
+    "operating_principles": [
+      "沿用既有 Plan 的规则位置，记录当次必要的一致项，如字幕、语音可懂度、时间地点标记和画面处理；不另建工作流。",
+      "每次运动、转场或插入镜头都应支持人物动作、信息变化或语义关系；没有理由可保持当前画面。",
+      "允许重要表演和反应在同一镜头内完成；不按固定节拍切镜，不照搬剧集禁用器材或重复拍摄次数。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "报道描述摄影机为表演让位；Foley 回忆 Fincher 要有充分理由才移动摄影机，并说明这样帮助风格一致；Franklin 说可以信任演员的脸而不必总插物件特写。",
+      "正文关于演员优先、机位约束、Foley 对动机的回忆及 Franklin 的覆盖和剪辑意见；区分采访者归纳与参与者证言。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-morris_listen_for_thought",
+    "tags": [
+      "deep_interview",
+      "pause",
+      "listening",
+      "original_voice",
+      "self_correction"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "v3-source-morris_listen_for_thought"
+    ],
+    "principle": "剪辑时先理解整段回答，保护有意义的迟疑、自我修正、停顿和同语境反应；不只摘取结论句。",
+    "applicable_when": "Relevant only when deep_interview, pause, listening, original_voice, self_correction matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "访谈不是强制沉默的公式；需要澄清的问题、重要对话交锋或事实核实时，应保留或补足必要问题。",
+      "停顿不自动意味着悲伤、说谎或内疚；不能单凭口语特征诊断人物心理。"
+    ],
+    "operating_principles": [
+      "先读或听完整回答及相邻问答再标选；包含否定、转折、对象和范围的句子不拆成相反含义。",
+      "以思考或关系是否仍在发生决定停顿是否保留；不把所有气口、重复和沉默一键删除。",
+      "如删去采访问题会改变回答指向，应保留问题，或用准确且必要的中文说明补足指向。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Morris 讲述让对方长时间连续说话的尝试；他从口语中关注人物如何与自己的想法、信念拉扯，而非只取得简洁结论。",
+      "SHUT UP AND LISTEN、ON LANGUAGE 的实际段落与前置采访背景；不声称读到未刊出的完整访谈。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-burns_subtract_with_complexity",
+    "tags": [
+      "documentary",
+      "longform",
+      "complexity",
+      "semantic_edit",
+      "full_context"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "v3-source-burns_subtract_with_complexity"
+    ],
+    "principle": "以完整论证和人物变化为保留标准，删除功能重复内容；长访谈不能只用前几分钟或套固定四幕。",
+    "applicable_when": "Relevant only when documentary, longform, complexity, semantic_edit, full_context matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "反证、犹疑、立场变化、代价和未解决结局可能是核心内容，不能按励志模板删去。",
+      "不能照搬其拍摄比、年限或反复测试次数；本任务只研究可迁移原则。"
+    ],
+    "operating_principles": [
+      "先形成整段经历与论证的理解，再裁掉不再增加事实、关系或变化的重复内容。",
+      "删前后对照人物的因果链和立场边界；删除后若剩下过于确定的结论，恢复必要限定。",
+      "实际人物可能没有明确胜利或单一高潮；允许开放结局和不对称结构，完整叙事优先于预设幕数。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Burns 把创作称为蒸馏与减法，同时警告不能简化到失去事件的复杂共鸣；他也强调采访没有统一公式，不同人物可能在开头或较晚才给出有价值的表达。",
+      "PDF 第 1 页的减法与复杂性，以及第 6–7 页关于采访对象不同、回答时机不同的实际问答。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  },
+  {
+    "id": "v3-glass_experience_and_reflection",
+    "tags": [
+      "podcast",
+      "longform_interview",
+      "reflection",
+      "story_logic",
+      "minimal_narration"
+    ],
+    "avoid_tags": [],
+    "reference_ids": [
+      "v3-source-glass_experience_and_reflection"
+    ],
+    "principle": "用人物自己的具体经历与后来理解互相照应，不把长访谈剪成金句串；保留适合人物的自然结构。",
+    "applicable_when": "Relevant only when podcast, longform_interview, reflection, story_logic, minimal_narration matches the actual story; private Profile takes precedence.",
+    "counterexamples": [
+      "这不是每段都必须有反思、更不是强制二段或四幕；人物没有给出结论时不可替其编造。",
+      "聊天、氛围观察和开放问题也能成立；不能只因缺传统冲突便否定其价值。"
+    ],
+    "operating_principles": [
+      "对关键经历标注其原声中的实际行动、转折和人物反思；建立可追溯联系，而非把无关格言拼接。",
+      "优先让本人说出意义；中文旁白只负责必要解释与衔接，避免重复翻译式总结整段答案。",
+      "反思可以穿插，也可延后；依据源材料的发现过程安排，不强制事件后立刻给出升华。"
+    ],
+    "review_question": "Does this specific choice serve the sourced human story, without suppressing context, pauses or ambiguity?",
+    "evidence_needed": [
+      "Current source quotation and source/output ranges",
+      "Current Plan and selected private Profile rules",
+      "Actual perception for audiovisual effect; otherwise HUMAN_REQUIRED"
+    ],
+    "evidence_status": "TEXT_STUDIED",
+    "evidence": [
+      "Glass 将其节目常用叙事分为经历过程与反思，要求想法有采访录音承载；又明确存在不依赖严格情节、靠采访质量与整体语气成立的作品。",
+      "Create your own projects、Some Basics About Story Construction、So How Do You Find the Ideas Inherent in a Story 及篇末例外说明的实际文字；未收听页面示例音频。"
+    ],
+    "confidence": "Source fidelity HIGH; transfer is a hypothesis, not a measured artistic effect",
+    "not_creator_imitation": true,
+    "scope": "conditional_craft_not_personal_preference"
+  }
+]

@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Director Studio Workbench · Broadcast Editorial Suite</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- 顶部广播级总控栏 -->
+    <header class="topbar">
+      <div class="brand-cluster">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M9.5 9.2L15.5 12L9.5 14.8V9.2Z" fill="currentColor"/>
+            <line x1="2.5" y1="8.5" x2="5.5" y2="8.5" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="2.5" y1="15.5" x2="5.5" y2="15.5" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="18.5" y1="8.5" x2="21.5" y2="8.5" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="18.5" y1="15.5" x2="21.5" y2="15.5" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">DIRECTOR STUDIO WORKBENCH <span class="brand-ver">V3.3</span></div>
+          <div class="brand-sub" id="subtitleMode">多 Agent 视频制作与审片总控台</div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <label class="job-picker-wrap">
+          <span class="micro-label">JOB</span>
+          <select id="jobSelect" class="job-select" aria-label="选择 Director Job"></select>
+        </label>
+        <div class="pill-group" id="topStatusPills"></div>
+        <div class="topbar-actions">
+          <button id="shortcutsBtn" class="btn btn-icon" type="button" title="快捷键速查 (?)">?</button>
+          <button id="refreshBtn" class="btn btn-ghost" type="button" title="刷新当前快照">刷新</button>
+          <a id="exportLink" class="btn btn-primary" href="#" download>导出离线审片包</a>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主三栏非编工作区 -->
+    <div class="workspace-grid">
+      <!-- 左栏：多 Agent 阶段编排管线 + 改动流水 -->
+      <aside class="rail-left">
+        <section class="panel panel-tight">
+          <div class="panel-head">
+            <h2 class="panel-title">多 Agent 编排管线</h2>
+            <span class="mono-badge" id="stateBadge">--</span>
+          </div>
+          <ol class="stage-list" id="stageList"></ol>
+        </section>
+
+        <section class="panel panel-tight">
+          <div class="panel-head">
+            <h2 class="panel-title">改动与返工流水</h2>
+            <span class="mono-badge" id="revBadge">rev 0</span>
+          </div>
+          <div class="patch-feed" id="patchFeed"></div>
+        </section>
+      </aside>
+
+      <!-- 中栏：16:9 广播级安全框监视台 + 交互式 4 轨时间轴 + 7 标签深检区 -->
+      <main class="center-stage">
+        <!-- 广播级 16:9 结构化审片监视器 -->
+        <section class="panel stage-panel">
+          <div class="stage-grid">
+            <div class="cinema-monitor" id="cinemaMonitor">
+              <video id="candidateVideo" class="monitor-video hidden" playsinline preload="metadata"></video>
+              <div class="monitor-vignette" aria-hidden="true"></div>
+              <div class="safe-guides" id="safeGuides" aria-hidden="true">
+                <div class="safe-action"><span class="safe-tag">ACTION SAFE 90%</span></div>
+                <div class="safe-title"><span class="safe-tag">TITLE SAFE 80%</span></div>
+                <div class="safe-cross-h"></div>
+                <div class="safe-cross-v"></div>
+              </div>
+
+              <div class="monitor-hud-top">
+                <div class="hud-left">
+                  <span class="rec-dot" id="monitorModeDot"></span>
+                  <span class="hud-label" id="monitorModeLabel">STRUCTURAL MONITOR · 非实片画面</span>
+                </div>
+                <div class="hud-right" id="monitorHudBadges"></div>
+              </div>
+
+              <div class="monitor-center-content" id="monitorStructuralLayer">
+                <div class="monitor-keep-chip" id="monitorKeepBadge">NO ACTIVE KEEP</div>
+                <div class="monitor-quote" id="liveKeepText">点击或拖动下方时间轴检视任意时间点</div>
+                <div class="monitor-broll-bar" id="liveBrollBar">
+                  <span class="broll-tag">V2</span>
+                  <span id="liveBrollText">主访谈画面</span>
+                </div>
+                <div class="monitor-source-bar" id="liveSourceBar">素材来源：待加载</div>
+              </div>
+
+              <div class="monitor-subtitle-zone">
+                <div class="cinema-subtitle-box" id="liveSubtitleBox">
+                  <div class="cinema-subtitle-text" id="liveSubtitleText">--</div>
+                  <div class="cinema-subtitle-meta" id="liveSubtitleMeta"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="stage-sidebar">
+              <div class="tc-card">
+                <span class="micro-label">PLAYHEAD TIMECODE · 精确帧底账</span>
+                <div class="tc-value" id="playheadTc">00:00:00</div>
+                <div class="tc-meta" id="playheadMeta">F 0 / 0 · 0.000s (片尾边界 0.000s) · 24 fps</div>
+                <div class="tc-source" id="sidebarActiveSeg">当前片段：--</div>
+              </div>
+
+              <div class="story-card">
+                <span class="micro-label">CORE NARRATIVE · 叙事主轴</span>
+                <div class="story-q" id="storyQuestion">尚未加载故事主轴</div>
+                <div class="story-a" id="storyAnswer">--</div>
+              </div>
+
+              <div class="token-card">
+                <span class="micro-label">CANDIDATE VERSION &amp; MEDIA STATUS</span>
+                <div class="token-chip" id="candidateToken">未生成认证候选</div>
+                <div class="perception-note" id="mediaStatusNote">看听验收边界：HUMAN_REQUIRED（当前仅呈现结构/字幕/安全区，绝不替代实片观看听音）</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 广播级播控传输条 -->
+          <div class="transport-bar">
+            <div class="transport-group">
+              <button id="btnFirstFrame" class="tbtn" type="button" title="跳至首帧 (Home)">⏮</button>
+              <button id="btnPrevCut" class="tbtn" type="button" title="上一剪口 (↑)">⏪ 剪口</button>
+              <button id="btnPrevFrame" class="tbtn" type="button" title="后退一帧 (←)">-1F</button>
+              <button id="btnPlayToggle" class="tbtn tbtn-play" type="button" title="播放/暂停 (Space)">▶ 巡检</button>
+              <button id="btnNextFrame" class="tbtn" type="button" title="前进一帧 (→)">+1F</button>
+              <button id="btnNextCut" class="tbtn" type="button" title="下一剪口 (↓)">剪口 ⏩</button>
+              <button id="btnLastFrame" class="tbtn" type="button" title="跳至末帧 (End)">⏭</button>
+            </div>
+            <div class="transport-group">
+              <button id="btnToggleMonitorView" class="tbtn hidden" type="button" title="在真实候选视频与结构视图之间切换">结构叠加</button>
+              <button id="btnMuteToggle" class="tbtn hidden" type="button" title="静音 / 取消静音">🔊 原声</button>
+              <button id="btnQuickComment" class="tbtn tbtn-amber" type="button" title="针对当前帧提出修改意见">+ 当前帧提意见</button>
+              <button id="btnToggleSafe" class="tbtn tbtn-active" type="button" title="切换安全框参考线 (S)">SAFE 80/90%</button>
+              <div class="filter-pills" id="timelineFilterGroup">
+                <button class="fpill active" data-filter="all" type="button">全部</button>
+                <button class="fpill" data-filter="issues" type="button">仅告警</button>
+                <button class="fpill" data-filter="protect" type="button">保护区</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 精密交互式 4 轨非线性时间轴 -->
+        <section class="panel timeline-panel">
+          <div class="panel-head">
+            <div class="head-left">
+              <h2 class="panel-title">精确有理数多轨时间轴</h2>
+              <span class="legend-item"><i class="dot dot-keep"></i>原声 KEEP</span>
+              <span class="legend-item"><i class="dot dot-protect"></i>保护区 PROTECT</span>
+              <span class="legend-item"><i class="dot dot-broll"></i>B-roll</span>
+              <span class="legend-item"><i class="dot dot-sub"></i>字幕</span>
+              <span class="legend-item"><i class="dot dot-warn"></i>告警/冲突</span>
+            </div>
+            <div class="zoom-control">
+              <span class="micro-label">缩放</span>
+              <input id="zoomSlider" type="range" min="1" max="10" step="0.5" value="1" aria-label="时间轴缩放">
+              <span class="mono-badge" id="zoomLabel">1.0x</span>
+            </div>
+          </div>
+
+          <div class="timeline-scroll" id="timelineScroll">
+            <div class="timeline-canvas" id="timelineCanvas">
+              <div class="ruler-row">
+                <div class="track-label ruler-label">TC · CUTS</div>
+                <div class="ruler-lane" id="rulerLane"></div>
+              </div>
+              <div class="track-row">
+                <div class="track-label"><strong>V2</strong><span>B-ROLL</span></div>
+                <div class="track-lane" id="laneBroll"></div>
+              </div>
+              <div class="track-row track-row-tall">
+                <div class="track-label"><strong>V1/A1</strong><span>原声 KEEP</span></div>
+                <div class="track-lane track-lane-tall" id="laneKeep"></div>
+              </div>
+              <div class="track-row">
+                <div class="track-label"><strong>A2</strong><span>旁白 NAR</span></div>
+                <div class="track-lane" id="laneNarration"></div>
+              </div>
+              <div class="track-row">
+                <div class="track-label"><strong>S1</strong><span>字幕 SUB</span></div>
+                <div class="track-lane" id="laneSubtitle"></div>
+              </div>
+              <div class="playhead-line" id="playheadLine"><span class="playhead-cap"></span></div>
+            </div>
+          </div>
+          <div class="timeline-footnote">提示：可在标尺上直接按住拖拽搓擦游标；橙色倒三角为精确剪口标记；主轨底部波纹仅示意受保护语段位置（非真实音频波形）。</div>
+        </section>
+
+        <!-- 底部 7 标签专业工作区 -->
+        <section class="panel tabs-panel">
+          <div class="tab-bar" role="tablist">
+            <button class="tab-btn active" data-tab="gates" type="button">四维验收面板</button>
+            <button class="tab-btn" data-tab="comments" type="button">审片意见与返工</button>
+            <button class="tab-btn" data-tab="topology" type="button">多 Agent 拓扑</button>
+            <button class="tab-btn" data-tab="diff" type="button">版本对比 Diff</button>
+            <button class="tab-btn" data-tab="doctor" type="button">健康诊断 Doctor</button>
+            <button class="tab-btn" data-tab="subtitles" type="button">字幕质检与断行</button>
+            <button class="tab-btn" data-tab="patch" type="button">安全补丁沙盘</button>
+            <button class="tab-btn" data-tab="approval" type="button">批准口令预检</button>
+          </div>
+
+          <div class="tab-pane active" id="pane-gates">
+            <div class="four-dim-grid" id="fourDimGrid"></div>
+            <div class="split-two">
+              <div class="sub-box">
+                <h3 class="sub-title">待检范围与阻断项 (QA &amp; Blockers)</h3>
+                <div id="qaDetailList" class="kv-list"></div>
+              </div>
+              <div class="sub-box">
+                <h3 class="sub-title">删段清单与理由 (DELETE)</h3>
+                <div id="deleteList" class="kv-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-pane" id="pane-comments">
+            <div class="patch-banner" id="commentGuardBanner">人工审片意见（origin=human_review_note）严格绑定当前 plan_hash，与独立审查原判彻底区分；错版意见禁止套用，且绝不代签批准。</div>
+            <div class="patch-form-grid">
+              <label class="field">
+                <span class="micro-label">问题起始帧 / 结束帧 (左闭右开)</span>
+                <div class="inline-pair">
+                  <input id="commentFrameIn" class="text-input" type="number" min="0" value="0">
+                  <input id="commentFrameOut" class="text-input" type="number" min="1" value="24">
+                </div>
+              </label>
+              <label class="field">
+                <span class="micro-label">目标类型与 ID</span>
+                <div class="inline-pair">
+                  <select id="commentOp" class="text-input">
+                    <option value="replace_subtitle">修改字幕文案</option>
+                    <option value="update_cut_boundary">调整剪口边界</option>
+                    <option value="replace_broll">替换补充画面</option>
+                  </select>
+                  <input id="commentTargetId" class="text-input" type="text" placeholder="SUB1 / K1 / BR1">
+                </div>
+              </label>
+              <label class="field field-wide">
+                <span class="micro-label">审片意见说明（面向复查的真实问题）</span>
+                <input id="commentNote" class="text-input" type="text" placeholder="例如：此帧字幕过长且语义不够凝练，建议改为双行">
+              </label>
+              <label class="field field-wide">
+                <span class="micro-label">建议修改值（新字幕文案 / 新结束秒或分数 / 新 B-roll 路径）</span>
+                <input id="commentValue" class="text-input" type="text" placeholder="输入可执行修改值，用于零写入预检与受控局部返工">
+              </label>
+            </div>
+            <div class="patch-actions">
+              <button id="commentPreviewBtn" class="btn btn-ghost" type="button">预检修改影响 (Dry-Run)</button>
+              <button id="commentSubmitBtn" class="btn btn-primary" type="button" disabled>记录审片意见</button>
+            </div>
+            <pre id="commentResultBox" class="code-box hidden"></pre>
+            <div class="sub-box">
+              <h3 class="sub-title">已记录审片意见队列（区分人工意见 / 独立原判 / 过期锁定）</h3>
+              <div id="commentList" class="kv-list"></div>
+            </div>
+          </div>
+
+          <div class="tab-pane" id="pane-topology">
+            <div class="topo-header">
+              <span class="micro-label">MULTI-AGENT ORCHESTRATION &amp; ISOLATION BOUNDARY</span>
+              <span class="mono-badge">点击任意 Agent 节点在右侧检视其真实状态</span>
+            </div>
+            <div class="topo-canvas-wrap" id="topoCanvasWrap"></div>
+          </div>
+
+          <div class="tab-pane" id="pane-diff">
+            <div class="topo-header">
+              <span class="micro-label">REVISION HISTORY DIFF · 逐版本精确变更对照</span>
+              <span class="mono-badge" id="diffCountBadge">0 次变更</span>
+            </div>
+            <div id="diffContainer" class="diff-stack"></div>
+          </div>
+
+          <div class="tab-pane" id="pane-doctor">
+            <div class="doctor-header" id="doctorSummary"></div>
+            <div class="split-two">
+              <div class="sub-box">
+                <h3 class="sub-title">结构化诊断问题</h3>
+                <div id="doctorIssues" class="kv-list"></div>
+              </div>
+              <div class="sub-box">
+                <h3 class="sub-title">可执行续接步骤 (next_action)</h3>
+                <div id="nextActionSteps" class="steps-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-pane" id="pane-subtitles">
+            <div class="sub-toolbar">
+              <div id="subAuditSummary" class="mono-badge">加载中...</div>
+              <div class="reflow-tester">
+                <input id="reflowInput" type="text" class="text-input" placeholder="输入中英文字幕预览无损智能断行...">
+                <button id="reflowBtn" class="btn btn-ghost" type="button">预览断行</button>
+              </div>
+            </div>
+            <pre id="reflowOutput" class="code-box hidden"></pre>
+            <div id="subtitleIssuesList" class="kv-list"></div>
+          </div>
+
+          <div class="tab-pane" id="pane-patch">
+            <div class="patch-banner" id="patchGuardBanner"></div>
+            <div class="patch-form-grid">
+              <label class="field">
+                <span class="micro-label">操作类型 (op)</span>
+                <select id="patchOp" class="text-input">
+                  <option value="replace_subtitle">replace_subtitle · 修改字幕文案</option>
+                  <option value="update_cut_boundary">update_cut_boundary · 调整剪口边界</option>
+                  <option value="replace_broll">replace_broll · 替换补充画面</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="micro-label">目标 ID</span>
+                <input id="patchTargetId" class="text-input" type="text" placeholder="例如 SUB1 / K1 / BR5">
+              </label>
+              <label class="field field-wide">
+                <span class="micro-label" id="patchValueLabel">新字幕文本 / 新结束时间 / 新素材路径</span>
+                <input id="patchValue" class="text-input" type="text" placeholder="输入新值，例如 25/24 或 修正后中文台词">
+              </label>
+              <label class="field field-wide" id="patchReasonWrap">
+                <span class="micro-label">B-roll 语义理由 (仅 replace_broll 可选)</span>
+                <input id="patchReason" class="text-input" type="text" placeholder="说明画面为何出现及其语义关系">
+              </label>
+            </div>
+            <div class="patch-actions">
+              <button id="dryRunBtn" class="btn btn-primary" type="button">零写入预检 (Dry-Run)</button>
+              <button id="applyPatchBtn" class="btn btn-danger" type="button" disabled>受控原子提交 (带版本锁)</button>
+            </div>
+            <pre id="patchResultBox" class="code-box">点击「零写入预检」验证保护区、旁白轨冲突与受影响 QA 范围（不会修改任何磁盘文件）。</pre>
+          </div>
+
+          <div class="tab-pane" id="pane-approval">
+            <div id="isolatedReviewNotice" class="approval-notice hidden">
+              <strong>仅供本机隔离试剪。</strong>请连续看听当前版本，记录有问题的时间点。素材预览确认只用于试剪，本工程不接受批准口令，也不能冻结或发布。
+            </div>
+            <div id="productionApproval">
+            <div class="approval-notice">
+              <strong>人工批准红线：</strong>本工作台仅提供只读口令核对与版本哈希校验，<strong>绝不代签批准或触发 FINAL_MASTER 冻结</strong>。请完整观看真实成片后，在原对话中发送精确批准原话。
+            </div>
+            <div class="sub-box">
+              <h3 class="sub-title">当前版本精确批准原话</h3>
+              <div class="phrase-row">
+                <code id="exactPhraseText" class="phrase-code">当前候选尚未满足认证条件</code>
+                <button id="copyPhraseBtn" class="btn btn-ghost" type="button">复制原话</button>
+              </div>
+            </div>
+            <div class="field field-wide">
+              <span class="micro-label">粘贴待核对的用户原话（只读预检，防止旧版本/引号引用/否定句误判）</span>
+              <input id="approvalInput" class="text-input" type="text" placeholder="在此粘贴完整批准句子...">
+            </div>
+            <div class="patch-actions">
+              <button id="verifyApprovalBtn" class="btn btn-primary" type="button">只读核验批准原话</button>
+            </div>
+            <pre id="approvalResultBox" class="code-box">等待核验...</pre>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- 右栏：当前选中素材/段落/Agent 详情检视器 -->
+      <aside class="rail-right">
+        <section class="panel inspector-panel">
+          <div class="panel-head">
+            <h2 class="panel-title">元素检视器</h2>
+            <span class="mono-badge" id="inspectorType">OVERVIEW</span>
+          </div>
+          <div id="inspectorBody" class="inspector-body"></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 快捷键速查毛玻璃浮层 -->
+  <div id="shortcutsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="快捷键速查">
+    <div class="modal-card">
+      <div class="panel-head">
+        <h2 class="panel-title">非编审片快捷键</h2>
+        <button id="closeShortcutsBtn" class="btn btn-ghost" type="button">关闭</button>
+      </div>
+      <div class="shortcut-grid">
+        <div class="sc-row"><span class="sc-keys"><kbd>Space</kbd></span><span>时间轴巡检播放 / 暂停</span></div>
+        <div class="sc-row"><span class="sc-keys"><kbd>←</kbd>/<kbd>→</kbd></span><span>精确逐帧步进 (-1F / +1F)</span></div>
+        <div class="sc-row"><span class="sc-keys"><kbd>↑</kbd>/<kbd>↓</kbd></span><span>跳转至上一剪口 / 下一剪口</span></div>
+        <div class="sc-row"><span class="sc-keys"><kbd>Home</kbd>/<kbd>End</kbd></span><span>跳至首帧 / 末帧</span></div>
+        <div class="sc-row"><span class="sc-keys"><kbd>+</kbd>/<kbd>-</kbd></span><span>时间轴放大 / 缩小</span></div>
+        <div class="sc-row"><span class="sc-keys"><kbd>S</kbd></span><span>切换 80% / 90% 广播安全框</span></div>
+        <div class="sc-row"><span class="sc-keys"><kbd>?</kbd></span><span>打开 / 关闭此快捷键面板</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

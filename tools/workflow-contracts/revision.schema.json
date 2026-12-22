@@ -1,0 +1,330 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "enum": [
+        1
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "DIRECTOR_REVISION_TASK"
+      ]
+    },
+    "job_id": {
+      "type": "string"
+    },
+    "round": {
+      "type": "number"
+    },
+    "director_job": {
+      "type": "string"
+    },
+    "target_job": {
+      "type": "string"
+    },
+    "media": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "plan": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "report": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "reviewer_verdict": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "REVISE",
+        "BLOCKED"
+      ]
+    },
+    "delivery_state": {
+      "type": "string"
+    },
+    "allow_execution": {
+      "type": "boolean"
+    },
+    "max_rounds": {
+      "type": "number"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "start": {
+            "type": "number"
+          },
+          "end": {
+            "type": "number"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "evidence_strength": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "observation": {
+            "type": "string"
+          },
+          "keep": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "benefit": {
+            "type": "string"
+          },
+          "risks": {
+            "type": "string"
+          },
+          "authenticity": {
+            "type": "string"
+          },
+          "verification": {
+            "type": "string"
+          },
+          "human_required": {
+            "type": "boolean"
+          },
+          "auto_eligible": {
+            "type": "boolean"
+          },
+          "cost": {
+            "type": "object",
+            "properties": {
+              "wall_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN"
+                    ]
+                  }
+                ]
+              },
+              "cpu_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN"
+                    ]
+                  }
+                ]
+              },
+              "peak_memory_bytes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN"
+                    ]
+                  }
+                ]
+              },
+              "disk_bytes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN"
+                    ]
+                  }
+                ]
+              },
+              "scope": {
+                "type": "string"
+              },
+              "basis": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "wall_seconds",
+              "cpu_seconds",
+              "peak_memory_bytes",
+              "disk_bytes",
+              "scope",
+              "basis"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "start",
+          "end",
+          "severity",
+          "evidence_strength",
+          "evidence",
+          "observation",
+          "keep",
+          "change",
+          "benefit",
+          "risks",
+          "authenticity",
+          "verification",
+          "human_required",
+          "auto_eligible",
+          "cost"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "preservation_notes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "start": {
+            "type": "number"
+          },
+          "end": {
+            "type": "number"
+          },
+          "keep": {
+            "type": "string"
+          },
+          "authenticity": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "start",
+          "end",
+          "keep",
+          "authenticity",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "human_requirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "output_requirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "default_if_uncertain": {
+      "type": "string",
+      "enum": [
+        "KEEP_ORIGINAL"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "job_id",
+    "round",
+    "director_job",
+    "target_job",
+    "media",
+    "plan",
+    "report",
+    "reviewer_verdict",
+    "delivery_state",
+    "allow_execution",
+    "max_rounds",
+    "items",
+    "preservation_notes",
+    "human_requirements",
+    "output_requirements",
+    "default_if_uncertain"
+  ],
+  "additionalProperties": false
+}

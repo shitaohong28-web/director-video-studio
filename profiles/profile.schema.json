@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Video Director user preferences v2",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "profile_id", "version", "preferences", "rule_index"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 2},
+    "profile_id": {"type": "string", "pattern": "[a-z0-9][a-z0-9._-]{0,63}"},
+    "version": {"type": "string", "pattern": "[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}"},
+    "preferences": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "topics": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 160}},
+        "genres": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 80}},
+        "story_structure": {"type": "string", "maxLength": 500},
+        "visual_style": {"type": "string", "maxLength": 500},
+        "subtitle_style": {"type": "string", "maxLength": 500},
+        "music": {"type": "string", "maxLength": 500},
+        "reviewer_focus": {"type": "array", "maxItems": 12, "items": {"type": "string", "maxLength": 160}},
+        "max_cost": {"type": "number", "minimum": 0, "maximum": 100000},
+        "provider": {"type": "string", "maxLength": 80},
+        "agent_strategy": {"type": "string", "enum": ["minimal", "specialist-when-needed"]},
+        "max_revision_rounds": {"type": "integer", "minimum": 0, "maximum": 2}
+      }
+    },
+    "rule_index": {
+      "type": "array", "maxItems": 3000,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "path", "sha256", "domain", "modes", "roles", "phases"],
+        "properties": {
+          "id": {"type": "string", "pattern": "[a-zA-Z0-9._-]{1,80}"},
+          "path": {"type": "string", "maxLength": 512},
+          "sha256": {"type": "string", "pattern": "[a-f0-9]{64}"},
+          "domain": {"type": "string", "maxLength": 80},
+          "modes": {"type": "array", "maxItems": 5, "items": {"type": "string", "enum": ["general", "documentary", "commercial", "short-video", "image-to-video"]}},
+          "roles": {"type": "array", "maxItems": 2, "items": {"type": "string", "enum": ["director", "reviewer"]}},
+          "phases": {"type": "array", "maxItems": 4, "items": {"type": "string", "enum": ["research", "edit", "review", "generate"]}}
+        }
+      }
+    }
+  }
+}

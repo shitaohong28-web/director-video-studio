@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "profile_id": "documentary.example",
+  "version": "1.0.0",
+  "preferences": {
+    "genres": [
+      "documentary"
+    ],
+    "story_structure": "Organize the available evidence around the stated subject and intended audience.",
+    "reviewer_focus": [
+      "source attribution",
+      "context accuracy"
+    ]
+  },
+  "rule_index": []
+}

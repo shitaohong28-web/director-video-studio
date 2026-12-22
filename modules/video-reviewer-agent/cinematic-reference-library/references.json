@@ -1,0 +1,655 @@
+[
+  {
+    "id": "nolan-bafta-2017",
+    "title": "A Life in Pictures: Christopher Nolan",
+    "source_url": "https://www.bafta.org/media-centre/press-releases/a-life-in-pictures-christopher-nolan/",
+    "creator": "Christopher Nolan / BAFTA",
+    "type": "public_craft_text",
+    "published_date": "2017-12-02",
+    "public_feedback": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "popularity": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "actually_studied": "Public interview transcript: audience expectations; nonlinear structure; Dunkirk suspense discussion. No films watched.",
+    "study_status": "TEXT_STUDIED",
+    "structure": "Discusses interleaved strands and dialogue as an editing backbone.",
+    "craft": {
+      "opening": "Audience expectations matter.",
+      "shots": "Not independently analyzed.",
+      "sound": "Narrative suspense and score were designed together.",
+      "captions": "Not analyzed.",
+      "pacing": "Different strands can reach peaks at different points."
+    },
+    "transfer": [
+      "Track what the cold open promises and where the body pays it back.",
+      "Nonlinear order must retain orientation and factual chronology."
+    ],
+    "counterexamples": [
+      "Grief testimony does not need continuously rising suspense.",
+      "Crosscutting can imply false causation."
+    ],
+    "evidence": [
+      "BAFTA transcript audience discussion and Dunkirk/Shepard-tone section."
+    ],
+    "confidence": "HIGH for accessible text facts; MEDIUM for transfer hypotheses",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "fincher-dga-sound-2009",
+    "title": "Sounding Boards",
+    "source_url": "https://www.dga.org/craft/dgaq/issues/0901-spring-2009/profile-david-fincher",
+    "creator": "David Fincher / DGA",
+    "type": "public_craft_text",
+    "published_date": "2009-Spring",
+    "public_feedback": {
+      "status": "SOURCE_REPORTED",
+      "value": "Article notes 13 Oscar nominations for the film; not a quality score for our edit."
+    },
+    "popularity": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "actually_studied": "Public production interview about Benjamin Button sound collaboration; no film watched.",
+    "study_status": "TEXT_STUDIED",
+    "structure": "An opening motif remains unresolved until a later callback.",
+    "craft": {
+      "opening": "Clockmaker motif discussed as a delayed payoff.",
+      "shots": "Notes communicated on specific frames.",
+      "sound": "An early melodic resolution was changed because it falsely closed the opening.",
+      "captions": "Not analyzed.",
+      "pacing": "Sound must serve the actual narrative state."
+    },
+    "transfer": [
+      "Do not make a reflective ending falsely sound triumphant.",
+      "Specify sound notes by time and narrative effect."
+    ],
+    "counterexamples": [
+      "Do not import a fictional musical motif into an interview with no consent or relevant need."
+    ],
+    "evidence": [
+      "DGA interview on opening music resolution and frame-specific review."
+    ],
+    "confidence": "HIGH for accessible text facts; MEDIUM for transfer hypotheses",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "fincher-dga-performance-2013",
+    "title": "Playing With a New Deck",
+    "source_url": "https://www.dga.org/craft/dgaq/issues/1301-winter-2013/house-of-cards",
+    "creator": "David Fincher and collaborating directors / DGA",
+    "type": "public_craft_text",
+    "published_date": "2013-Winter",
+    "public_feedback": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "popularity": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "actually_studied": "Public production article about House of Cards; no episodes watched.",
+    "study_status": "TEXT_STUDIED",
+    "structure": "Performance remains central to coverage choices.",
+    "craft": {
+      "opening": "Not analyzed.",
+      "shots": "Camera movement and cuts need a reason; framing gives actors room.",
+      "sound": "Not analyzed.",
+      "captions": "Not analyzed.",
+      "pacing": "Avoid needless cutting through meaningful performance."
+    },
+    "transfer": [
+      "Preserve an interview hold while a person visibly thinks or reacts."
+    ],
+    "counterexamples": [
+      "Static dead air is not valuable merely because a famous director prefers controlled coverage."
+    ],
+    "evidence": [
+      "DGA discussion of camera restraint and allowing performance to play out."
+    ],
+    "confidence": "HIGH for accessible text facts; MEDIUM for transfer hypotheses",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "scorsese-schoonmaker-filmcomment",
+    "title": "Interview: Thelma Schoonmaker",
+    "source_url": "https://www.filmcomment.com/interview-thelma-schoonmaker/",
+    "creator": "Thelma Schoonmaker / Martin Scorsese collaboration",
+    "type": "public_craft_text",
+    "published_date": null,
+    "public_feedback": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "popularity": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "actually_studied": "Public interview text including Wolf of Wall Street slow-build scene; no film watched.",
+    "study_status": "TEXT_STUDIED",
+    "structure": "A slow setup earns a later turning point.",
+    "craft": {
+      "opening": "Not analyzed.",
+      "shots": "Performance and improvisation shape timing.",
+      "sound": "Not independently heard.",
+      "captions": "Not analyzed.",
+      "pacing": "Length may create the payoff rather than obstruct it."
+    },
+    "transfer": [
+      "Test whether a long interview passage adds pressure/new stakes before shortening it.",
+      "Protect the beat that changes the meaning of the preceding buildup."
+    ],
+    "counterexamples": [
+      "A long explanation with no change or payoff does not inherit the same justification."
+    ],
+    "evidence": [
+      "Film Comment paragraph discussing the long build before the attempted-bribe revelation."
+    ],
+    "confidence": "HIGH for accessible text facts; MEDIUM for transfer hypotheses",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "villeneuve-awardsdaily-2017",
+    "title": "Interview: Denis Villeneuve On Blade Runner 2049",
+    "source_url": "https://www.awardsdaily.com/2017/11/25/interview-denis-villeneuve-blade-runner-2049/",
+    "creator": "Denis Villeneuve / Awards Daily",
+    "type": "public_craft_text",
+    "published_date": "2017-11-25",
+    "public_feedback": {
+      "status": "SOURCE_REPORTED",
+      "value": "Filmmaker reports critics praising the film while questioning pacing; not independently surveyed."
+    },
+    "popularity": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "actually_studied": "Public filmmaker interview on meditative pacing, opening and soundscape; no film watched.",
+    "study_status": "TEXT_STUDIED",
+    "structure": "Opening establishes the sensory rules of the film.",
+    "craft": {
+      "opening": "Designed a new opening relationship to the earlier film.",
+      "shots": "Immersive weight intended for large-screen viewing.",
+      "sound": "Sound design and music were developed as related narrative material.",
+      "captions": "Not analyzed.",
+      "pacing": "Longer pacing defended for this particular story."
+    },
+    "transfer": [
+      "Hold emotional testimony if its internal change warrants the time.",
+      "Try original room tone/real reaction before adding music."
+    ],
+    "counterexamples": [
+      "This text does not establish a universal silence rule.",
+      "Atmospheric padding can undermine an interview on a small screen."
+    ],
+    "evidence": [
+      "Interview sections on pacing, soundscape and opening."
+    ],
+    "confidence": "HIGH for accessible text facts; MEDIUM for transfer hypotheses",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "johnny-brighttrip-outline",
+    "title": "Visual Storytelling: public course outline",
+    "source_url": "https://www.brighttrip.com/courses/visual-storytelling",
+    "creator": "Johnny Harris / Nathaniel Drew",
+    "type": "public_craft_text",
+    "published_date": null,
+    "public_feedback": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "popularity": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "actually_studied": "Read public syllabus and lesson descriptions only; did not purchase or view the 4h29m course.",
+    "study_status": "TEXT_STUDIED",
+    "structure": "Story promise, visual anchors and story-first assembly.",
+    "craft": {
+      "opening": "Public syllabus covers a story promise.",
+      "shots": "Visual evidence/anchors described in lesson outline.",
+      "sound": "Music selection is a named topic; actual mixes not heard.",
+      "captions": "Not analyzed.",
+      "pacing": "Build the story before additional B-roll."
+    },
+    "transfer": [
+      "Select archives that prove or clarify the current testimony.",
+      "Remove decorative B-roll if it distracts from the story."
+    ],
+    "counterexamples": [
+      "Lesson names do not reveal the instructor’s exact execution or audience retention."
+    ],
+    "evidence": [
+      "Public syllabus Story Promise, Visual Evidence and Anchors, Structure Part 2."
+    ],
+    "confidence": "HIGH for accessible text facts; MEDIUM for transfer hypotheses",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "magnatesmedia-rockefeller-catalog",
+    "title": "Rockefeller intro / MagnatesMedia public course page",
+    "source_url": "https://magnatesmedia.com/",
+    "creator": "MagnatesMedia",
+    "type": "creator_catalog",
+    "published_date": null,
+    "public_feedback": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "popularity": {
+      "status": "AUTHOR_CLAIM_NOT_PLATFORM_VERIFIED",
+      "value": "Author page claims Rockefeller intro video 6+ million views; no current YouTube counter verified."
+    },
+    "actually_studied": "Read public author marketing page; no referenced YouTube documentary or paid course played.",
+    "study_status": "METADATA_ONLY",
+    "structure": null,
+    "craft": {
+      "opening": null,
+      "shots": null,
+      "sound": null,
+      "captions": null,
+      "pacing": null
+    },
+    "transfer": [],
+    "counterexamples": [],
+    "evidence": [
+      "Author page mentions step-by-step recreation of a Rockefeller intro."
+    ],
+    "confidence": "metadata_only",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "jamesjani-public-catalog",
+    "title": "James Jani public documentary/tutorial catalog",
+    "source_url": "https://www.patreon.com/jamesvj/sitemap",
+    "creator": "James Jani",
+    "type": "creator_catalog",
+    "published_date": null,
+    "public_feedback": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "popularity": {
+      "status": "NOT_VERIFIED",
+      "value": null
+    },
+    "actually_studied": "Accessible public catalog lists documentary and music/storyboarding tutorial titles; neither premium posts nor films played.",
+    "study_status": "METADATA_ONLY",
+    "structure": null,
+    "craft": {
+      "opening": null,
+      "shots": null,
+      "sound": null,
+      "captions": null,
+      "pacing": null
+    },
+    "transfer": [],
+    "counterexamples": [],
+    "evidence": [
+      "Public creator catalog titles; main-site access unavailable."
+    ],
+    "confidence": "metadata_only",
+    "access_limits": "Public text only; no embedded film/video played; paid or member content not accessed.",
+    "copyright_limits": "Store links and concise original research notes only; no movie footage, audio or full transcript redistribution.",
+    "media_ranges": [],
+    "verified_at": "2026-10-12"
+  },
+  {
+    "id": "v3-source-nolan_information_pov",
+    "title": "BAFTA A Life in Pictures: Christopher Nolan",
+    "source_url": "https://static.bafta.org/uploads_pre_202411/transcripts/baftaalifeinpictureschristophernolan.pdf",
+    "creator": "Christopher Nolan",
+    "type": "官方活动逐字稿；Nolan 对 Edith Bowman 的直接回答",
+    "published_date": "2017-12-01",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "PDF 印刷页 3–4，Memento 的主观视角、逆序与观众知情；已读实际段落及问答上下文，未观看所列 clip。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "在一部虚构作品中，用叙事的时间顺序让观众体验人物的认知限制。",
+    "craft": "Bowman 询问结构是否让观众缺少主人公同样缺少的信息；Nolan 确认，说明逆序令观众不知道刚发生了什么，并强调按预定放映顺序查看素材。",
+    "transfer": "可把观众何时理解背景作为剪辑决策，但人物纪录片的事实次序、限定条件和解释权优先；不把逆序当默认风格。",
+    "counterexamples": [
+      "关键事实、否定、澄清或反证被延迟后会误导人物立场时，按事实关系直接交代。",
+      "受访者本就清晰按时间讲述且已有张力时，保留顺序；不为制造谜题拆散完整回答。"
+    ],
+    "evidence": [
+      "https://static.bafta.org/uploads_pre_202411/transcripts/baftaalifeinpictureschristophernolan.pdf",
+      "PDF 印刷页 3–4，Memento 的主观视角、逆序与观众知情；已读实际段落及问答上下文，未观看所列 clip。",
+      "Bowman 询问结构是否让观众缺少主人公同样缺少的信息；Nolan 确认，说明逆序令观众不知道刚发生了什么，并强调按预定放映顺序查看素材。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "MEDIUM",
+      "reason": "官方逐字稿直接支持时间与知情边界；纪录片伦理和操作约束属于本项目推导。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "这是一手文字对创作意图的说明，不能证明某个新剪法实际产生同等观感；本项目转化尚未实片验证。"
+    ]
+  },
+  {
+    "id": "v3-source-villeneuve_space_atmosphere",
+    "title": "Denis Villeneuve: ‘I’m obsessed by the idea that humans can evolve’",
+    "source_url": "https://www.lwlies.com/interviews/denis-villeneuve-dune",
+    "creator": "Denis Villeneuve",
+    "type": "Anton Bitel 对导演的直接问答采访",
+    "published_date": "2021-10-19",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "开头关于沙漠、地平线、寂静、尺度与人物心理的实际问答及后续创作背景。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "空间的尺度和感官质感可以表现人物在世界中的位置及心理经验。",
+    "craft": "Villeneuve 从童年凝视地平线谈起，把沙漠的空旷、寂静和巨大尺度描述为内心的镜面，并说明将人物置于这样的空间以放大其内在旅程。",
+    "transfer": "在已有且获授权的素材中寻找与当下原声语义相关的真实场所、距离、物件或环境声；空间必须帮助理解人物，不能只增加气氛。",
+    "counterexamples": [
+      "没有与人物或当前语义可靠关联的空间素材时，继续保留访谈画面。",
+      "为了显得宏大而插入陌生沙漠、空城或慢镜，会暗示未经证实的地点和情绪；不采用。",
+      "关键论证仍未讲清时，空镜不能替代完整表达。"
+    ],
+    "evidence": [
+      "https://www.lwlies.com/interviews/denis-villeneuve-dune",
+      "开头关于沙漠、地平线、寂静、尺度与人物心理的实际问答及后续创作背景。",
+      "Villeneuve 从童年凝视地平线谈起，把沙漠的空旷、寂静和巨大尺度描述为内心的镜面，并说明将人物置于这样的空间以放大其内在旅程。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "MEDIUM",
+      "reason": "导演直接说明空间方法；能否迁移取决于实际授权素材与人物语义。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "未从该文字判断实际画面构图、色彩、节奏或音响效果；不复刻 Dune 的具体美术和视听表达。"
+    ]
+  },
+  {
+    "id": "v3-source-spielberg_emotional_pov",
+    "title": "Age & Innocence",
+    "source_url": "https://www.dga.org/craft/dgaq/issues/0604-winter-2006/dga-interview-steven-spielberg",
+    "creator": "Steven Spielberg",
+    "type": "Richard Schickel 对 Spielberg 的直接问答",
+    "published_date": "Winter 2006（网页栏目日期）",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "关于 The Color Purple、War of the Worlds 视角选择及最后 storytelling lesson 的实际回答。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "观众与人物的关系和亲身处境，可成为进入大型事件的通路。",
+    "craft": "Spielberg 说通过人物的语言和经历让观众产生共情；谈 War of the Worlds 时，解释为何选择父亲救孩子的视角；结尾把自己的职责描述为拉近观众与故事经验的距离。",
+    "transfer": "人物纪录片先让本人说清当时想要什么、面临什么选择、承担什么后果，再补必要背景；情感从经历中显现。",
+    "counterexamples": [
+      "不能把复杂人物预设为英雄、受害者或励志样本，也不能删除与设定不符的真实材料。",
+      "没有原话或证据支持的心理活动不能由中文旁白代说；公共事实说明与人物自述应可区分。"
+    ],
+    "evidence": [
+      "https://www.dga.org/craft/dgaq/issues/0604-winter-2006/dga-interview-steven-spielberg",
+      "关于 The Color Purple、War of the Worlds 视角选择及最后 storytelling lesson 的实际回答。",
+      "Spielberg 说通过人物的语言和经历让观众产生共情；谈 War of the Worlds 时，解释为何选择父亲救孩子的视角；结尾把自己的职责描述为拉近观众与故事经验的距离。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "HIGH",
+      "reason": "直接问答支持人物体验与共情；转化原则与任务包中原声优先一致，仍须实际素材验证。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "只归纳 Spielberg 的自述创作意图，未核验影片实际效果；不将访谈中的历史陈述当作独立历史事实。"
+    ]
+  },
+  {
+    "id": "v3-source-spielberg_selective_closeness",
+    "title": "A close encounter with Steven Spielberg",
+    "source_url": "https://www.bfi.org.uk/sight-and-sound/interviews/close-encounter-with-steven-spielberg",
+    "creator": "Steven Spielberg",
+    "type": "Richard Combs 的直接采访；Spring 1977 访谈的官方文字重刊",
+    "published_date": "原访谈 Spring 1977；网页标注原发布 2021-12-10、更新 2026-06-10",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "关于风格与影响的问答，尤其末段关于紧特写的实际文字；未采用其 UFO 陈述作为事实。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "景别强调应有表达作用，不能把紧特写当作持续默认状态。",
+    "craft": "Spielberg 回顾从电视中学到的反面经验，并以 Paths of Glory 为例说明：紧特写少，用到时才有意义。",
+    "transfer": "用已有素材的景别与观察距离帮助观众读懂人物；不把数字放大或持续推近当成自动制造情绪的手段。",
+    "counterexamples": [
+      "原始访谈仅有一个可用景别时，不伪造多机位或强行裁切。",
+      "为整齐而裁掉手势、同伴反应或环境关系，会损失信息；应保留更完整画面。"
+    ],
+    "evidence": [
+      "https://www.bfi.org.uk/sight-and-sound/interviews/close-encounter-with-steven-spielberg",
+      "关于风格与影响的问答，尤其末段关于紧特写的实际文字；未采用其 UFO 陈述作为事实。",
+      "Spielberg 回顾从电视中学到的反面经验，并以 Paths of Glory 为例说明：紧特写少，用到时才有意义。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "MEDIUM",
+      "reason": "直接采访明确支持克制使用特写；应用于现有访谈的方式属于推导。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "该来源是早期创作观点，不足以代表 Spielberg 全部时期的统一镜头法；不复制其著名反应镜头构图。"
+    ]
+  },
+  {
+    "id": "v3-source-fincher_invisible_precision",
+    "title": "Director’s Chair: David Fincher – ‘Gone Girl’",
+    "source_url": "https://www.postmagazine.com/publications/2014/October-1-2014/Directors-Chair-David-Fincher-Gone-Girl/",
+    "creator": "David Fincher",
+    "type": "Iain Blair 对 Fincher 的独家直接问答",
+    "published_date": "2014-10-08",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "实际读取稳定、剪辑合作、音效与感觉的问答；没有观看影片或接受其虚构电影修饰做法作为纪录片规范。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "精细的后期控制可以消除操作痕迹，使观众集中在预期经验上。",
+    "craft": "Fincher 说会逐帧处理机位运动，希望观众忘记摄影机由人在移动；后面说明剪辑、声音乃至稳定都服务观众的感受。",
+    "transfer": "先修复会打断理解的技术问题，保持原始表情、动作、原声和事实；技术整洁服从纪实真实性。",
+    "counterexamples": [
+      "原始手持震动有现场价值，或稳定会扭曲脸、手、背景时，保留原状或不用该处理。",
+      "导演在虚构片中提到的眼部、美容、背景修改不作为人物纪实授权。"
+    ],
+    "evidence": [
+      "https://www.postmagazine.com/publications/2014/October-1-2014/Directors-Chair-David-Fincher-Gone-Girl/",
+      "实际读取稳定、剪辑合作、音效与感觉的问答；没有观看影片或接受其虚构电影修饰做法作为纪录片规范。",
+      "Fincher 说会逐帧处理机位运动，希望观众忘记摄影机由人在移动；后面说明剪辑、声音乃至稳定都服务观众的感受。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "MEDIUM",
+      "reason": "创作者直接说明精度目的；纪实限制与验证方式属于本项目转化。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "未实际看听任何候选媒体；本研究不构成稳定效果、同步、响度或最终感知 QA 的 PASS。"
+    ]
+  },
+  {
+    "id": "v3-source-fincher_motivated_consistency",
+    "title": "Playing With a New Deck",
+    "source_url": "https://www.dga.org/craft/dgaq/issues/1301-winter-2013/house-of-cards",
+    "creator": "David Fincher；第一手协作证言来自 James Foley、Joel Schumacher、Carl Franklin 等",
+    "type": "Robert Abele 对 Fincher 及实际参与该剧导演的采访报道",
+    "published_date": "Winter 2013（网页栏目日期）",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "正文关于演员优先、机位约束、Foley 对动机的回忆及 Franklin 的覆盖和剪辑意见；区分采访者归纳与参与者证言。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "在多导演剧集中，以演员和场面为中心的一组有限约束帮助视觉一致，避免依赖过多剪切。",
+    "craft": "报道描述摄影机为表演让位；Foley 回忆 Fincher 要有充分理由才移动摄影机，并说明这样帮助风格一致；Franklin 说可以信任演员的脸而不必总插物件特写。",
+    "transfer": "多段访谈或多人协作时，在既有 Plan 中统一少量关键表达规则；统一不等于把不同年代与场所伪装成同一次记录。",
+    "counterexamples": [
+      "来源包含剧集协作者的记忆，不能把 Foley 的转述当作 Fincher 逐字原话或其所有作品的普遍禁令。",
+      "真实采访现场必要的手持、临时反应、不同来源画质不应为了风格统一而删掉。"
+    ],
+    "evidence": [
+      "https://www.dga.org/craft/dgaq/issues/1301-winter-2013/house-of-cards",
+      "正文关于演员优先、机位约束、Foley 对动机的回忆及 Franklin 的覆盖和剪辑意见；区分采访者归纳与参与者证言。",
+      "报道描述摄影机为表演让位；Foley 回忆 Fincher 要有充分理由才移动摄影机，并说明这样帮助风格一致；Franklin 说可以信任演员的脸而不必总插物件特写。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH_FOR_PARTICIPANT_ACCOUNT",
+      "project_transfer": "MEDIUM",
+      "reason": "DGA 对真实参与者的采访可核对；部分关于 Fincher 的说法是协作者回忆，归因已保留。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "没有从文字判断具体镜头是否优美或连续；只研究通用约束，不复制该剧视听风格或政治叙事表达。"
+    ]
+  },
+  {
+    "id": "v3-source-morris_listen_for_thought",
+    "title": "Q&A: Errol Morris on catching the interview bug",
+    "source_url": "https://www.cjr.org/special_report/qa-errol-morris-on-catching-the-interview-bug.php",
+    "creator": "Errol Morris",
+    "type": "Jesse Thorn 对 Morris 的直接采访；已编辑的官方文字稿",
+    "published_date": "2017-07-14",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "SHUT UP AND LISTEN、ON LANGUAGE 的实际段落与前置采访背景；不声称读到未刊出的完整访谈。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "减少采访者的干预，可以让人物自身的语言、思路及复杂性浮现。",
+    "craft": "Morris 讲述让对方长时间连续说话的尝试；他从口语中关注人物如何与自己的想法、信念拉扯，而非只取得简洁结论。",
+    "transfer": "剪辑时先理解整段回答，保护有意义的迟疑、自我修正、停顿和同语境反应；不只摘取结论句。",
+    "counterexamples": [
+      "访谈不是强制沉默的公式；需要澄清的问题、重要对话交锋或事实核实时，应保留或补足必要问题。",
+      "停顿不自动意味着悲伤、说谎或内疚；不能单凭口语特征诊断人物心理。"
+    ],
+    "evidence": [
+      "https://www.cjr.org/special_report/qa-errol-morris-on-catching-the-interview-bug.php",
+      "SHUT UP AND LISTEN、ON LANGUAGE 的实际段落与前置采访背景；不声称读到未刊出的完整访谈。",
+      "Morris 讲述让对方长时间连续说话的尝试；他从口语中关注人物如何与自己的想法、信念拉扯，而非只取得简洁结论。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "HIGH",
+      "reason": "直接创作者访谈支持倾听与复杂口语；具体停顿及反应取舍仍待原媒体核验。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "这次实际证据是经过编辑的文字稿；尚未核验原录音里的真实停顿长度、语调和表情。"
+    ]
+  },
+  {
+    "id": "v3-source-burns_subtract_with_complexity",
+    "title": "After the Fact | Ken Burns: “America’s Storyteller” on the Creative Process",
+    "source_url": "https://www.pew.org/-/media/assets/2020/01/atf-transcript_episode-73_final.pdf",
+    "creator": "Ken Burns",
+    "type": "Dan LeDuc 对 Burns 的直接采访官方逐字稿",
+    "published_date": "2020-01-24",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "PDF 第 1 页的减法与复杂性，以及第 6–7 页关于采访对象不同、回答时机不同的实际问答。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "长篇纪实需要取舍，但简洁不能以抹掉复杂性为代价，采访节奏也因人而异。",
+    "craft": "Burns 把创作称为蒸馏与减法，同时警告不能简化到失去事件的复杂共鸣；他也强调采访没有统一公式，不同人物可能在开头或较晚才给出有价值的表达。",
+    "transfer": "以完整论证和人物变化为保留标准，删除功能重复内容；长访谈不能只用前几分钟或套固定四幕。",
+    "counterexamples": [
+      "反证、犹疑、立场变化、代价和未解决结局可能是核心内容，不能按励志模板删去。",
+      "不能照搬其拍摄比、年限或反复测试次数；本任务只研究可迁移原则。"
+    ],
+    "evidence": [
+      "https://www.pew.org/-/media/assets/2020/01/atf-transcript_episode-73_final.pdf",
+      "PDF 第 1 页的减法与复杂性，以及第 6–7 页关于采访对象不同、回答时机不同的实际问答。",
+      "Burns 把创作称为蒸馏与减法，同时警告不能简化到失去事件的复杂共鸣；他也强调采访没有统一公式，不同人物可能在开头或较晚才给出有价值的表达。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "HIGH",
+      "reason": "官方逐字稿直接支持减法、复杂性与采访差异，适合为人物长篇剪辑提供边界。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "未以文字稿替代对历史人物或战争事实的独立核实；未观看其作品，未验证新候选成片的完整性。"
+    ]
+  },
+  {
+    "id": "v3-source-glass_experience_and_reflection",
+    "title": "Ira Glass",
+    "source_url": "https://transom.org/2004/ira-glass/",
+    "creator": "Ira Glass",
+    "type": "Ira Glass 署名方法文；Sydney Lewis 编辑",
+    "published_date": "2004-06-01",
+    "access_date": "2026-10-31",
+    "public_feedback": "Not used as evidence of quality",
+    "popularity": "NOT_USED",
+    "actually_studied": "Create your own projects、Some Basics About Story Construction、So How Do You Find the Ideas Inherent in a Story 及篇末例外说明的实际文字；未收听页面示例音频。",
+    "study_status": "TEXT_STUDIED",
+    "structure": "在其常用广播叙事中，事件与对意义的发现互相支撑；这不是所有声音作品的唯一形式。",
+    "craft": "Glass 将其节目常用叙事分为经历过程与反思，要求想法有采访录音承载；又明确存在不依赖严格情节、靠采访质量与整体语气成立的作品。",
+    "transfer": "用人物自己的具体经历与后来理解互相照应，不把长访谈剪成金句串；保留适合人物的自然结构。",
+    "counterexamples": [
+      "这不是每段都必须有反思、更不是强制二段或四幕；人物没有给出结论时不可替其编造。",
+      "聊天、氛围观察和开放问题也能成立；不能只因缺传统冲突便否定其价值。"
+    ],
+    "evidence": [
+      "https://transom.org/2004/ira-glass/",
+      "Create your own projects、Some Basics About Story Construction、So How Do You Find the Ideas Inherent in a Story 及篇末例外说明的实际文字；未收听页面示例音频。",
+      "Glass 将其节目常用叙事分为经历过程与反思，要求想法有采访录音承载；又明确存在不依赖严格情节、靠采访质量与整体语气成立的作品。"
+    ],
+    "confidence": {
+      "source_fidelity": "HIGH",
+      "project_transfer": "HIGH",
+      "reason": "作者署名一手文同时提供方法与明确例外，适用于人物长篇但不构成结构模板。"
+    },
+    "access_limits": "Public text only; no audiovisual viewing/hearing",
+    "copyright_limits": [
+      "仅实际阅读公开文字；未观看、收听、下载或逐镜核验所提影片及访谈音视频。",
+      "链接与短引文用于研究归因，不授予影片、剧照、音乐、访谈录音或转录全文的复用许可。",
+      "借鉴通用决策原则；不复制受保护的镜头组合、对白、配乐、视觉资产或可识别的独特表达。",
+      "方法文中还含模仿表达的建议，本项目不采用复制受保护具体表达的做法；示例音频未听，不评价其声音或音乐效果。"
+    ]
+  }
+]

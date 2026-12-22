@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "profile_id": "commercial.example",
+  "version": "1.0.0",
+  "preferences": {
+    "genres": [
+      "commercial"
+    ],
+    "visual_style": "Use consistent product framing and the supplied brand colors.",
+    "reviewer_focus": [
+      "substantiated claims",
+      "legible offer"
+    ]
+  },
+  "rule_index": []
+}

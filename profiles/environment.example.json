@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "production_root": "YOUR_WORKSPACE_WITH_MEDIA",
+  "code_root": "YOUR_CORE_CHECKOUT",
+  "python": "YOUR_PYTHON_EXECUTABLE",
+  "installed_runtime": "YOUR_VERIFIED_MEDIA_RUNTIME",
+  "reviewer_runtime": "YOUR_LOCAL_REVIEWER_RUNTIME",
+  "whisper_runtime": "YOUR_OPTIONAL_WHISPER_RUNTIME",
+  "ascii_media_work": "YOUR_ASCII_SCRATCH_DIRECTORY",
+  "director_jobs": "YOUR_PRIVATE_DIRECTOR_JOBS",
+  "reviewer_jobs": "YOUR_PRIVATE_REVIEWER_JOBS",
+  "source_registry": "YOUR_PRIVATE_SOURCE_REGISTRY_JSON",
+  "heavy_lock": "YOUR_PRIVATE_HEAVY_WORK_LOCK"
+}

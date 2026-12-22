@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "profile_id": "image-to-video.example",
+  "version": "1.0.0",
+  "preferences": {
+    "genres": [
+      "image-to-video"
+    ],
+    "visual_style": "Specify the desired subject movement and preserve the source identity.",
+    "reviewer_focus": [
+      "motion continuity",
+      "identity consistency"
+    ]
+  },
+  "rule_index": []
+}

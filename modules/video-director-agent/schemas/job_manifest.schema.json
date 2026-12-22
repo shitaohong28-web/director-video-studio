@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Video Director Job v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "job_id",
+    "source_url",
+    "state",
+    "stages",
+    "audit"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "job_id": {
+      "type": "string",
+      "pattern": "^vd-(?:assets-)?[a-f0-9]{24}$"
+    },
+    "source_url": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "NEW",
+        "RESEARCHING",
+        "RESEARCH_READY",
+        "SOURCE_BLOCKED",
+        "SOURCE_READY",
+        "PLANNING",
+        "RENDERING",
+        "QA_CHECKING",
+        "WAITING_HUMAN_REVIEW",
+        "REVISING",
+        "FINALIZED",
+        "FAILED"
+      ]
+    },
+    "stages": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/stage"
+      }
+    },
+    "audit": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "at",
+          "action"
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "stage": {
+      "type": "object",
+      "required": [
+        "input",
+        "outputs",
+        "status",
+        "error",
+        "evidence",
+        "dependencies",
+        "cache_key",
+        "checkpoint"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "RUNNING",
+            "DONE",
+            "FAILED",
+            "BLOCKED"
+          ]
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": "array"
+        },
+        "dependencies": {
+          "type": "array"
+        },
+        "cache_key": {
+          "type": "string"
+        },
+        "checkpoint": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

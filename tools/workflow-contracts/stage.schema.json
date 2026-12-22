@@ -1,0 +1,367 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "enum": [
+        1
+      ]
+    },
+    "job_id": {
+      "type": "string"
+    },
+    "stage_id": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I"
+      ]
+    },
+    "operation": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "input_values": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "status": {
+      "type": "string"
+    },
+    "acceptance_evidence": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "failure_reason": {
+      "type": "string"
+    },
+    "human_requirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "retry_count": {
+      "type": "number"
+    },
+    "resume_position": {
+      "type": "string"
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "wall_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "caller_cpu_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "child_cpu_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "peak_memory_bytes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "disk_output_bytes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "disk_io_bytes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "cache_hits": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "cache_misses": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "duplicate_compute": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "failure_retries": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "human_wait_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "quota_wait_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "codex_calls": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "codex_tokens": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UNKNOWN"
+              ]
+            }
+          ]
+        },
+        "resource_scope": {
+          "type": "string"
+        },
+        "human_operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "wall_seconds",
+        "caller_cpu_seconds",
+        "child_cpu_seconds",
+        "peak_memory_bytes",
+        "disk_output_bytes",
+        "disk_io_bytes",
+        "cache_hits",
+        "cache_misses",
+        "duplicate_compute",
+        "failure_retries",
+        "human_wait_seconds",
+        "quota_wait_seconds",
+        "codex_calls",
+        "codex_tokens",
+        "resource_scope",
+        "human_operations"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "job_id",
+    "stage_id",
+    "operation",
+    "version",
+    "owner",
+    "inputs",
+    "input_values",
+    "dependencies",
+    "outputs",
+    "status",
+    "acceptance_evidence",
+    "failure_reason",
+    "human_requirements",
+    "retry_count",
+    "resume_position",
+    "metrics"
+  ],
+  "additionalProperties": false
+}

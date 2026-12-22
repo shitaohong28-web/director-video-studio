@@ -1,0 +1,154 @@
+{
+  "schema_version": "1.0",
+  "researched_at": "2026-10-24",
+  "evidence": "Acceptance PROVIDER_RESEARCH.json; official documentation only; no live generation or credential check",
+  "providers": {
+    "RUNWAY": {
+      "status": "CONDITIONAL_DEV_API_ADAPTER_NOT_LIVE_TESTED",
+      "api_origin": "https://api.dev.runwayml.com",
+      "api_version": "2024-11-06",
+      "endpoints": {
+        "submit": "POST /v1/image_to_video",
+        "poll": "GET /v1/tasks/{uuid}"
+      },
+      "credential_env": "RUNWAYML_API_SECRET",
+      "dev_account_balance": "UNKNOWN",
+      "account_autobilling_disabled": "UNKNOWN; no verified account-switch API; explicit native human confirmation required",
+      "mcp_snapshot": {
+        "workspace": "64009184",
+        "plan": "Free",
+        "credits": 0,
+        "availableVideoModels": [],
+        "scope": "Consumer MCP only; does not establish Dev API balance"
+      },
+      "price": {
+        "currency": "USD",
+        "usd_per_credit": 0.01,
+        "kind": "PUBLIC_LIST_ESTIMATE",
+        "valid_quote_seconds": 86400,
+        "minimum_purchase_usd": 10
+      },
+      "models": {
+        "gen4_turbo": {
+          "resolution": "720p",
+          "durations": [
+            5,
+            10
+          ],
+          "ratios": [
+            "1280:720",
+            "720:1280"
+          ],
+          "credits_per_second": 5
+        },
+        "gen4.5": {
+          "resolution": "720p",
+          "durations": [
+            5,
+            10
+          ],
+          "ratios": [
+            "1280:720",
+            "720:1280"
+          ],
+          "credits_per_second": 12
+        }
+      },
+      "contracts": {
+        "commercial": "Dev does not claim output ownership or restrict commercial use; subject to terms and input rights",
+        "non_enterprise_no_training": "UNKNOWN",
+        "media_retention": "UNKNOWN",
+        "failure_refund": "UNKNOWN",
+        "actual_billing_schema": "UNKNOWN; cost receipt remains UNKNOWN until verified account billing evidence exists",
+        "quality": "NOT_TESTED; no guarantee",
+        "output_url_lifetime": "24-48 hours; copy promptly",
+        "asset_transfer": "Only after quote-bound native human approval; explicit exception for this job; no media_policy mutation"
+      },
+      "sources": [
+        "https://docs.dev.runwayml.com/api/",
+        "https://docs.dev.runwayml.com/guides/pricing/",
+        "https://docs.dev.runwayml.com/usage/workspace-reporting/",
+        "https://dev.runwayml.com/learn/commercial-use"
+      ],
+      "regional_eligibility": "UNKNOWN; live MCP authentication does not establish Dev API access or payment eligibility",
+      "payment_methods": "UNKNOWN; no account purchase or payment method binding attempted",
+      "watermark_and_fps": "NOT_LIVE_TESTED; must inspect actual output; consumer plan wording is not API proof"
+    },
+    "CLIPCAT": {
+      "status": "BLOCKED",
+      "models": {},
+      "cli_installed": false,
+      "binary_integrity": "UNKNOWN",
+      "asset_upload_timing": "UNKNOWN; raw generate --dry-run explicitly uploads/resolves assets",
+      "exact_model_price": "UNKNOWN; authenticated CLI required",
+      "contracts": {
+        "commercial": "User retains inputs; output rights transferred subject to terms",
+        "no_training": "UNKNOWN",
+        "media_retention": "UNKNOWN",
+        "refund": "Conflicting published policies; unresolved"
+      },
+      "block_reason": "Do not execute installer or CLI until trusted binary and asset-transfer behavior are verified",
+      "sources": [
+        "https://github.com/Clipcat-ai/clipcat-skill",
+        "https://clipcat.ai/en/pricing",
+        "https://clipcat.ai/zh/terms-of-service",
+        "https://clipcat.ai/zh/privacy-policy"
+      ],
+      "regional_eligibility": "UNKNOWN; no Clipcat login or payment eligibility test",
+      "payment_methods": "UNKNOWN; no account purchase or payment method binding attempted",
+      "watermark_and_fps": "NOT_LIVE_TESTED; must inspect actual output; consumer plan wording is not API proof"
+    },
+    "LOCAL_PHOTO_MOTION": {
+      "status": "EXPLICIT_STATIC_CAMERA_FALLBACK_EXISTING_ENGINE",
+      "models": {},
+      "route": "original Director PHOTO_MOTION asset production",
+      "input": "Existing normalized image brief, explicit PHOTO_MOTION, rights and target specs",
+      "output": "Original REVIEW/Plan/QA/hash; human review required",
+      "price": "No API credits; existing local compute. Wall time in original job receipt",
+      "media_upload_required": false,
+      "credentials": "NOT_REQUIRED",
+      "regional_eligibility": "Local Windows environment only; no payment",
+      "quality": "User rejected this fallback as high-quality generative I2V; no subject action"
+    },
+    "OTHER_APPROVED_PROVIDER": {
+      "status": "UNCONFIGURED_BLOCKED",
+      "models": {},
+      "price": "UNKNOWN",
+      "media_upload_required": "UNKNOWN",
+      "credentials": "UNCONFIGURED",
+      "regional_eligibility": "UNKNOWN",
+      "route": "No executable provider registered"
+    },
+    "FUTURE_LOCAL_GENERATIVE": {
+      "status": "BLOCKED_CURRENT_HARDWARE_AND_UNVERIFIED_BACKEND",
+      "models": {},
+      "price": "Local compute and hardware cost UNKNOWN; no download or inference",
+      "media_upload_required": false,
+      "credentials": "NOT_CONFIGURED",
+      "regional_eligibility": "Model license and verified machine required",
+      "route": "IMAGE_TO_VIDEO_CAPABILITY.md; no executable engine registered"
+    }
+  },
+  "contract": {
+    "input": [
+      "provider",
+      "model",
+      "asset metadata/path/SHA/rights/person category",
+      "prompt",
+      "duration",
+      "ratio",
+      "job scope"
+    ],
+    "output": [
+      "status",
+      "quote hash",
+      "task id when submitted",
+      "local receipt path",
+      "result path/hash when downloaded",
+      "actual cost or UNKNOWN"
+    ],
+    "retry": "No automatic charged resubmission; ambiguous submission requires reconciliation",
+    "production_adoption": "Downloaded result is not an approved production source or quality PASS; use original intake/QA/native review/FINAL chain",
+    "local_route": "Existing Director production methods, not a new rendering engine"
+  }
+}
