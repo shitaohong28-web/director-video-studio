@@ -1,4 +1,4 @@
-"""Director Video Studio 公开一键入口：分能力自检、安全初始化、离线双方案示例、本地访谈导入与通用运行时配置。
+﻿"""Director Video Studio 公开一键入口：分能力自检、安全初始化、离线双方案示例、本地访谈导入与通用运行时配置。
 
 安全边界：
 - 严格离线：绝不自动下载、安装依赖、启用付费服务、修改系统 PATH 或覆盖已有用户配置；
@@ -201,8 +201,8 @@ def run_doctor(config_path: Path | None = None) -> dict[str, Any]:
             "offline_demo": demo_cap,
             "media_runtime": media_cap,
             "interview_draft": {
-                "status": "PREFLIGHT_REQUIRED" if media.get("preview_ok") and not cfg_err else "NOT_CONFIGURED",
-                "issues": media.get("preview_issues", []),
+                "status": "PREFLIGHT_REQUIRED" if media.get("preview_ok") and not cfg_err and not missing else "NOT_CONFIGURED",
+                "issues": [*media.get("preview_issues", []), *("缺少 " + f for f in missing)],
                 "scope": "只支持带时间码的访谈草稿与素材预览，不能替代正式制作与人工审批。",
                 "next": "configure-runtime --preview-only，随后用 setup-windows.ps1 --runtime-dir 选择已登记的工具。"
             },
@@ -319,7 +319,7 @@ def run_demo(out_dir: Path, *, selected_option: str = "OPT_A_CHRONO") -> dict[st
 
             opt_a = {
                 "option_id": "OPT_A_CHRONO",
-                "title": "顺叙问答版（24 秒）：先抛问题，按经历与代价顺势收束",
+                "title": "顺叙问答版（26 秒）：先抛问题，按经历与代价顺势收束",
                 "opening_hook": "主持人直接提问：为什么在大平台时代坚持做本地工具？",
                 "narrative_thesis": "沿着提问→早期动摇→推倒重来的代价→核心理念自然推进，观众理解成本最低。",
                 "story": {"one_big_question": "为什么还要坚持做本地工具？", "one_big_answer": "让每一步可核对，把时间还给内容本身。"},
@@ -334,7 +334,7 @@ def run_demo(out_dir: Path, *, selected_option: str = "OPT_A_CHRONO") -> dict[st
                     {"id": "D2", "in_sec": 20, "out_sec": 26, "reason": "省略第二次追问，用受访者原话直接承接代价"},
                 ],
                 "omitted_sections": [
-                    {"range": [10, 14], "reason": "略去首次可见结果过渡句，换取更紧凑的 24 秒节奏"},
+                    {"range": [10, 14], "reason": "略去首次可见结果过渡句，换取更紧凑的 26 秒节奏"},
                     {"range": [20, 26], "reason": "略去主持人二次追问，保持受访者主导"},
                 ],
                 "tradeoff_summary": "优点：逻辑顺畅、有问有答；代价：省略了 10-14s 关于首次结果留住用户的具体观察。",

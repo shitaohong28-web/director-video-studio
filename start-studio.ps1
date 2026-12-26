@@ -1,4 +1,4 @@
-# Offline Windows entry point. No Python manager, Store alias, winget or policy change.
+﻿# Offline Windows entry point. No Python manager, Store alias, winget or policy change.
 $ErrorActionPreference = 'Stop'
 $ForwardArgs = @($args)
 
@@ -32,6 +32,55 @@ function Find-DirectorPython {
     }
 }
 
+# Explicit portable mode keeps the system install and user profile untouched.
+$Portable = $ForwardArgs.Count -gt 0 -and $ForwardArgs[0] -eq 'portable'
+$Restore = @{}
+try {
+if ($Portable) {
+    . (Join-Path $PSScriptRoot 'tools\portable-paths.ps1')
+    $Restore = Save-StudioEnvironment
+    $Layout = Get-StudioPortableLayout $PSScriptRoot
+    Assert-StudioPython $Layout (Get-StudioLock)
+    $Cfg = if ([IO.File]::Exists($Layout.preview)) { $Layout.preview } else { $Layout.text }
+    if (-not [IO.File]::Exists($Cfg)) { throw 'Run Setup.cmd for this copy of the studio first.' }
+    Set-StudioPortableSession $Layout $Cfg
+    $ForwardArgs = @($ForwardArgs | Select-Object -Skip 1)
+    if ($ForwardArgs.Count -eq 0) { $ForwardArgs = @('doctor') }
+    if ($ForwardArgs[0] -eq 'paths') {
+        [ordered]@{config=$Cfg; clients=$Layout.clients; workspace=$Layout.workspace;
+            inbox=Join-Path $Layout.workspace 'inbox'; runs=Join-Path $Layout.workspace 'runs'} | ConvertTo-Json
+        exit 0
+    }
+    if ($ForwardArgs[0] -eq 'project') {
+        if ($ForwardArgs.Count -ne 1) { throw 'The desktop accepts a local request on stdin.' }
+        $Desktop = Join-Path $PSScriptRoot 'tools\studio_desktop.py'
+        & $env:VIDEO_DIRECTOR_PYTHON -B -E -s -X utf8 $Desktop --workspace $Layout.workspace
+        exit $LASTEXITCODE
+    }
+    if ($ForwardArgs[0] -eq 'connect') {
+        $Connect = Join-Path $PSScriptRoot 'tools\studio_connect.py'
+        $ConnectArgs = @($ForwardArgs | Select-Object -Skip 1)
+        if ($ConnectArgs -match '^--workspace') { throw 'Workspace is selected by the portable launcher.' }
+        & $env:VIDEO_DIRECTOR_PYTHON -B -E -s -X utf8 $Connect --workspace $Layout.workspace @ConnectArgs
+        exit $LASTEXITCODE
+    }
+    if ($ForwardArgs[0] -in @('agent','dispatch','check-agents')) {
+        $Kind = $ForwardArgs[0]
+        $ForwardArgs = @($ForwardArgs | Select-Object -Skip 1)
+        $Tool = Join-Path $PSScriptRoot 'tools\studio_agent.py'
+        if ($Kind -eq 'dispatch' -or $Kind -eq 'check-agents') {
+            $Tool = Join-Path $PSScriptRoot 'tools\studio_clients.py'
+            $ForwardArgs = @(if ($Kind -eq 'check-agents') { 'check' } else { 'dispatch' })
+        }
+        if ($ForwardArgs.Count -gt 0 -and $ForwardArgs[0] -in @('call','serve','permit','dispatch','check')) {
+            $ForwardArgs += @('--workspace',$Layout.workspace)
+        }
+        if ($Kind -eq 'check-agents') { $ForwardArgs += '--portable' }
+        & $env:VIDEO_DIRECTOR_PYTHON -B -E -s -X utf8 $Tool @ForwardArgs
+        exit $LASTEXITCODE
+    }
+}
+
 $Python = Find-DirectorPython
 if (-not $Python) {
     [Console]::Error.WriteLine('Python 3.12+ required. Install from https://www.python.org/downloads/ or set VIDEO_DIRECTOR_PYTHON to the full path of python.exe. No installer was run.')
@@ -53,3 +102,7 @@ if (-not (Test-Path -LiteralPath $Entry -PathType Leaf)) {
 }
 & $Python -B -E -s -X utf8 $Entry @ForwardArgs
 exit $LASTEXITCODE
+
+} finally {
+    if ($Restore.Count) { Restore-StudioEnvironment $Restore }
+}

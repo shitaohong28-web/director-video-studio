@@ -1,4 +1,4 @@
-# Video Director
+﻿# Video Director
 
 Use `.agents/skills/video-director/SKILL.md`, which routes to the sole canonical
 `modules/video-director-agent/skill/SKILL.md`. The root native Agent is Director;
@@ -21,3 +21,16 @@ the affected scope passes. Human-First browser control remains mandatory.
 
 New tasks get independent output roots. Resume a specified mutable Job; frozen
 Jobs are read only. No automatic publishing, uploads, purchases or model downloads.
+
+## Portable client entry
+
+For a user installing on Windows x64, start with Studio.cmd and AGENT_CLIENTS.md.
+For tool-only hosts, use director-video over MCP stdio or the local function
+adapter. Ask for studio_status and studio_demo first. Only plan a transcript the
+operator chose by name in the private inbox. Installing a client, authorizing
+a tool, using a paid model and approving a specific preview are separate actions.
+Never use a shell to issue your own permit or approve personal client settings.
+Only a user-supplied permit_id may start studio_preview. Return relative output
+paths, the actual status and remaining human checks. Do not send local transcripts
+or media to providers. A tool handshake or a local check cannot certify a native
+reviewer. See AGENT_CLIENTS.md for configuration scopes and recovery.

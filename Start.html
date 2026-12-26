@@ -6,141 +6,490 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
 <title>开始使用 · Director Video Studio</title>
 <style>
-:root{--paper:#f4f3ee;--ink:#192d2a;--muted:#536462;--hair:#d4d9d2;--teal:#006550;--sun:#f4d277}
+:root{--paper:#F4F4EE;--ink:#103635;--muted:#49665F;--hair:#D6DED5;--teal:#10584E;--lime:#D4F876;--white:#FFFEFA;--wash:#E2EDE6}
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
-main{max-width:1152px;margin:auto;padding:0 clamp(16px,4vw,52px) 32px}
-header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
-header{height:80px;border-bottom:1px solid var(--hair)}
-.logo{display:flex;align-items:center;gap:12px;font-weight:700;letter-spacing:.01em}
-.mono,small{font:600 12px/1.5 Consolas,monospace;letter-spacing:.06em;color:var(--muted)}
-h1{font-size:clamp(30px,4.6vw,54px);line-height:1.19;letter-spacing:-.045em;margin:10px 0 15px}
-h2{font-size:24px;line-height:1.35;margin:0 0 10px}h3{font-size:16px;margin:0}
-p{margin:0 0 15px}a{color:var(--teal);text-underline-offset:.2em}button,a.action,input,select{font:inherit}
-button,a.action{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:9px 17px;border-radius:7px;font-size:15px;font-weight:650;text-decoration:none;background:var(--teal);border:1px solid var(--teal);color:white}
-button:hover,a.action:hover{filter:brightness(1.13)}:focus-visible{outline:3px solid #bf580a;outline-offset:4px}
-.hero{display:grid;grid-template-columns:1.38fr 1fr;align-items:center;gap:44px;margin:42px 0}
-.hero p,#desc,#hint,footer,.muted{color:var(--muted)}
-.art{background:#173c36;color:#fbfffa;padding:24px 28px;border-radius:14px;overflow:hidden}
-.art .mono,.art small{color:#b6dbce}.art b{font-size:19px;line-height:1.4}
-.grid{display:grid;grid-template-columns:245px minmax(0,1fr);border-radius:16px;border:1px solid var(--hair);background:white;overflow:hidden}
-nav{background:#e9ede6;border-right:1px solid var(--hair);padding:25px 14px}
-nav .mono{display:block;margin:0 14px 16px}
-nav button{display:block;width:100%;border:1px solid transparent;text-align:left;background:transparent;color:var(--ink);padding:15px 14px;margin:5px 0}
-nav button:hover{background:#f8fcf6}nav button[aria-pressed=true]{background:white;border-color:#bdcec2;box-shadow:0 1px 4px #152b2310}
-nav small{display:block;font-size:12px;line-height:1.6;font-weight:400;letter-spacing:0;margin-top:3px}
-nav button[aria-pressed=true] strong{color:var(--teal)}nav strong{font-size:16px}
-article{padding:28px clamp(18px,3.2vw,40px);min-width:0}
-#desc{max-width:720px}#outcome{font-size:15px;background:#f2f6ee;border-left:3px solid #7ca287;padding:12px 16px;margin:15px 0}
-ol{padding-left:1.25em}li{margin-bottom:9px}
-code{font-family:Consolas,monospace;overflow-wrap:anywhere}
-.codehead{padding:10px 15px;background:#203633;color:white;border-radius:9px 9px 0 0}
-#copy{background:#e0f5ed;border:0;color:var(--ink);font-size:13px;padding:6px 13px}
-pre{margin:0;background:#172a28;color:#edf7ed;word-break:break-word;white-space:pre-wrap;max-height:270px;overflow:auto;padding:17px 18px;border-radius:0 0 9px 9px;font:14px/1.65 Consolas,monospace}
-#hint,#message{font-size:14px;margin:12px 0 0}#message{color:var(--teal)}
-#fields{display:flex;flex-wrap:wrap;align-items:start;gap:12px;margin-bottom:20px}
-label{display:grid;gap:4px;font-size:14px;color:#354743}
-select,input{font-size:16px;border-radius:6px;color:var(--ink);border:1px solid #b7c5bc;background:white;padding:7px 10px;min-width:0;max-width:100%}
-input[type=number]{width:120px}#marks{width:224px}
-footer{margin-top:24px;font-size:13px}footer div{display:flex;gap:20px;flex-wrap:wrap}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;overflow-wrap:anywhere}
+main{max-width:1196px;margin:auto;padding:0 clamp(20px,5vw,60px) 32px}
+header,footer,.row,.logo,.links,.actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header,footer,.row{justify-content:space-between}
+header{padding:21px 0;border-bottom:1px solid var(--hair)}
+.logo{gap:10px;font-size:21px;font-weight:700;letter-spacing:-.035em;line-height:1.2}
+.logo svg{background:var(--ink);border-radius:9px}
+.links{font-size:14px;gap:22px}
+.links a{font-weight:600;text-decoration:none}
+.links a:hover{text-decoration:underline}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(35px,4.45vw,56px);line-height:1.22;letter-spacing:-.04em;margin:11px 0 17px}
+h1 span{display:inline-block;font-family:"Segoe UI",sans-serif;letter-spacing:-.035em}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.35;letter-spacing:-.03em}
+h3{font-size:22px;line-height:1.4;margin-bottom:8px}
+p+p{margin-top:11px}
+a{color:var(--teal);text-underline-offset:.22em}
+button,input,select{font:inherit}
+button,.action{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:1px solid transparent;padding:9px 17px;border-radius:7px;font-size:15px;font-weight:600;text-decoration:none;background:var(--teal);color:white;line-height:1.5}
+button:hover,.action:hover{background:var(--ink)}
+button:disabled{cursor:not-allowed;opacity:.55}
+:focus-visible{outline:3px solid #D66B28;outline-offset:3px}
 [hidden]{display:none!important}
-@media(max-width:800px){.hero,.grid{grid-template-columns:1fr;gap:0}.hero{margin:29px 0}.art{display:none}nav{display:flex;gap:2px;padding:8px;border:0;border-bottom:1px solid var(--hair)}nav .mono,nav small{display:none}nav button{text-align:center;padding:12px 3px}nav strong{font-size:14px}header{height:70px}.logo{font-size:15px}header .mono{display:none}pre{font-size:13px}}
-</style></head>
-<body><main>
-<header><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#006550"/><path fill="#fff" d="M9 9h7v18H9zM19 9l10 9-10 9z"/><path fill="#f4d277" d="M9 22h7v5H9z"/></svg>Director Video Studio</div><span class="mono">WINDOWS　/　本机工作室</span></header>
+code,.mono,pre{font-family:Consolas,"SFMono-Regular","Microsoft YaHei UI",monospace}
+.mono{font-size:13px;letter-spacing:.06em;font-weight:600}
+small,.muted,#desc,#hint,footer{color:var(--muted)}
+small,.note,#hint,#message,#prompt-status{font-size:14px}
+small{display:block}
+.hero{display:grid;grid-template-columns:1.15fr 1fr;gap:clamp(28px,5vw,72px);align-items:center;margin:46px 0 52px}
+.eyebrow{color:var(--teal)}
+.hero p{max-width:33em}
+.actions{gap:14px;margin-top:24px}
+.action svg{margin-left:12px}
+figure{background:var(--ink);border-radius:14px;overflow:hidden}
+figure svg{display:block;width:100%;height:auto}
+figcaption{padding:14px 20px;color:var(--white);font-weight:600;font-size:15px}
+figcaption .mono{color:var(--lime)}
+.section-title{margin:0 0 18px;align-items:baseline;gap:6px 20px}
+.grid{display:grid;grid-template-columns:234px minmax(0,1fr);background:var(--white);border-radius:14px;border:1px solid var(--hair)}
+.rail{background:var(--ink);border-radius:13px 0 0 13px;padding:20px 14px;display:flex;flex-direction:column;gap:6px}
+.rail button{width:100%;background:none;color:#D1E6DD;text-align:left;justify-content:flex-start;padding:14px;gap:16px;font-size:16px}
+.rail button span{font:600 14px Consolas,monospace;color:#A8C7B7}
+.rail button:hover{background:#1D4844}
+.rail button[aria-pressed=true]{background:#27534D;color:var(--lime)}
+.rail button[aria-pressed=true] span{color:inherit}
+.panel,article{padding:clamp(22px,3vw,34px) clamp(20px,3.5vw,42px);min-width:0}
+.panel ul,.panel ol,article ol{padding-left:1.4em;margin:14px 0}
+li+li{margin-top:9px}
+li::marker{color:var(--teal);font-weight:700}
+.install{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--hair)}
+.install strong{font-size:17px}
+.install .mono{color:var(--teal);font-size:14px}
+details{margin-top:12px}
+summary{cursor:pointer;color:var(--teal);font-weight:600;padding:7px 0}
+details p,.note{color:var(--muted)}
+.note{margin-top:14px}
+.next,.light{background:var(--wash);color:var(--teal)}
+.next:hover,.light:hover{background:#D0E3D9}
+.next{margin-top:20px}
+.prompt,#outcome{background:#EDF3EA;border-left:3px solid #78A789;padding:12px 16px;font-size:15px;margin:16px 0}
+.prompt .row{gap:8px;margin-top:8px}
+#prompt-status,#message{color:var(--teal)}
+#client-help{margin-top:13px}
+#terminal{margin-top:48px;scroll-margin-top:18px}
+.commands{grid-template-columns:234px minmax(0,1fr)}
+nav{padding:20px 14px;border-radius:13px 0 0 13px;background:#E6ECE4}
+nav button{display:block;width:100%;text-align:left;padding:12px 14px;color:var(--ink);background:transparent;margin-bottom:6px}
+nav button:hover{background:#F4F7F1}
+nav button[aria-pressed=true]{background:var(--white);border-color:#BACFBE}
+nav strong{font-size:16px}
+nav small{font-size:13px;font-weight:400;margin-top:4px}
+#fields{display:flex;flex-wrap:wrap;align-items:start;gap:12px 18px;margin-top:16px}
+label{display:grid;gap:5px;font-size:14px;color:var(--muted);min-width:0}
+select,input{font-size:16px;border-radius:6px;color:var(--ink);border:1px solid #AABEB4;background:white;padding:8px 10px;min-width:0;max-width:100%;min-height:44px}
+input[type=number]{width:124px}
+#marks{width:218px}
+#client{width:fit-content}
+.runtime{display:flex;align-items:center;gap:10px}
+#runtime-note{margin:0 0 16px;font-size:15px}
+article ol{font-size:15px}
+.codehead{background:#214A44;padding:9px 14px;border-radius:9px 9px 0 0;color:white}
+#copy{background:var(--lime);color:var(--ink);padding:6px 14px;min-height:38px;font-size:14px}
+#copy:hover{background:#E7FFAB}
+pre{margin:0;background:var(--ink);color:#F2FAF4;white-space:pre-wrap;overflow:auto;max-height:280px;overflow-wrap:anywhere;padding:16px 18px;border-radius:0 0 9px 9px;font-size:14px;line-height:1.7}
+#message:not(:empty){margin-top:11px}
+#message.error{color:#A03823;font-weight:600}
+#message:empty{display:none}
+footer{margin-top:28px;font-size:13px}
+footer .links{font-size:13px;gap:14px}
+@media(max-width:880px){
+  .hero{grid-template-columns:1.15fr 1fr;gap:24px;margin:34px 0}
+  .grid{grid-template-columns:1fr}
+  .rail,nav{padding:11px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;border-radius:13px 13px 0 0}
+  .rail button,nav button{justify-content:center;text-align:center;gap:9px;padding:10px 3px;margin:0;font-size:15px}
+  nav{grid-template-columns:repeat(3,minmax(0,1fr))}
+  nav small{display:none}
+  figcaption{padding:12px 15px;font-size:14px;gap:6px}
+}
+@media(max-width:700px){
+  main{padding:0 17px 24px}
+  header{padding:16px 0;gap:8px}
+  .logo{font-size:17px;gap:7px}
+  .logo svg{width:32px;height:32px}
+  header .links{font-size:13px;gap:0}
+  header .links a:first-child{display:none}
+  .hero{grid-template-columns:1fr;gap:22px;margin:28px 0 32px}
+  .actions{margin-top:17px;gap:9px 13px}
+  figure svg{max-height:clamp(174px,44vw,292px)}
+  .section-title{margin-bottom:12px}
+  .rail{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rail button{justify-content:flex-start;padding-left:12px}
+  nav strong{font-size:15px}
+  h3{font-size:20px}
+  .install{grid-template-columns:1fr;gap:1px}
+  .install strong{font-size:16px}
+  .panel,article{padding:21px 17px}
+  #terminal{margin-top:34px}
+  label,#fields input,#fields select,.runtime,.runtime select,#client{width:100%}
+  .runtime{display:grid;gap:4px}
+  #fields label:first-child,#fields label:nth-child(2){flex:1 1 38%}
+  #fields{gap:11px}
+  .codehead{padding:8px 10px}
+  pre{font-size:13px;padding:12px}
+  footer{gap:9px}
+}
+@media(max-width:365px){.rail button{padding-left:5px;gap:5px;font-size:14px}.logo{font-size:15px}.links{gap:7px}#fields label:nth-child(2){flex-basis:100%}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="logo">
+    <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><path d="M7 10 20 19 7 28ZM18 10 31 19 18 28 22 19Z" fill="#D4F876"/></svg>
+    Director Video Studio
+  </div>
+  <div class="links"><a href="#tour">窗口指南</a><a href="#terminal">命令生成器 ↓</a></div>
+</header>
 <section class="hero">
-<div><small>访谈剪辑　·　从原声到审片</small><h1>先听懂，再决定怎么剪。</h1>
-<p>比较两种叙事顺序，保留关键问答，逐段检查画面、原声和字幕。<br>示例使用虚构对白，双击就能体验。</p>
-<a class="action" href="./Demo.html">打开交互示例　↗</a></div>
-<div class="art" aria-hidden="true"><div class="row"><span class="mono">A / 原片顺序</span><span class="mono">01 — 03</span></div>
-<svg width="100%" viewBox="0 0 300 112" role="img">
-<g fill="#95d0b6"><rect x="1" y="9" width="84" height="32" rx="5"/><rect x="1" y="72" width="84" height="32" rx="5"/></g>
-<g fill="#f4d277"><rect x="90" y="9" width="121" height="32" rx="5"/><rect x="1" y="72" width="121" height="32" rx="5"/></g>
-<rect fill="#95d0b6" x="127" y="72" width="84" height="32" rx="5"/><rect fill="#dfede4" x="216" y="9" width="83" height="32" rx="5"/><rect fill="#dfede4" x="216" y="72" width="83" height="32" rx="5"/>
-<g stroke="#9bc0ad" stroke-width="1.3" stroke-dasharray="3 4" fill="none"><path d="M42 42C42 62 170 50 170 71M151 42C151 62 61 50 61 71M257 42V71"/></g>
-<g font-size="12" fill="#173c36" text-anchor="middle" font-weight="600"><text x="43" y="30">起因</text><text x="151" y="30">关键回应</text><text x="257" y="30">回望</text><text x="61" y="93">关键回应</text><text x="169" y="93">起因</text><text x="257" y="93">回望</text></g>
-</svg><div class="row"><span class="mono">B / 先听回应</span><small>02　01　03</small></div></div>
+  <div>
+    <div class="mono eyebrow">R19　/　Windows x64</div>
+    <h1>双击 <span>Studio.cmd</span></h1>
+    <p>在 GitHub 选择 <b>Code → Download ZIP</b>。右键压缩包，选择「全部解压」，再到解压后的文件夹里双击 <b>Studio.cmd</b>，打开中文工作室。</p>
+    <p class="muted">第一次使用，先在窗口里配置工具。打不开窗口时，可双击 <b>Setup.cmd</b>，用备用控制台配置。</p>
+    <div class="actions"><a class="action" href="#tour">看窗口操作步骤 <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M9 2V16M3 10L9 16L15 10" stroke="currentColor" stroke-width="1.8"/></svg></a>
+    <a href="./Demo.html">打开交互示例 ↗</a></div>
+    <small class="note">非 Windows 设备也能打开 Demo.html。只需浏览器，无需安装、联网或登录。</small>
+  </div>
+  <figure>
+    <svg viewBox="0 0 480 268" preserveAspectRatio="xMidYMid slice" role="img" aria-label="清晨的河边，水位计与远山相映。">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#B4D5CA"/><stop offset="1" stop-color="#F6EEC6"/></linearGradient>
+        <linearGradient id="water" x2=".1" y2="1"><stop stop-color="#9ACBB7"/><stop offset="1" stop-color="#377D74"/></linearGradient>
+        <path id="reed" d="M0 0Q2-25-4-51Q6-32 4 0M0 0Q-10-30-16-31Q-9-27-5 0M2 0Q4-33 19-48Q7-28 7 0Z"/>
+      </defs>
+      <path fill="url(#sky)" d="M0 0H480V143H0Z"/>
+      <circle fill="#FFF4BC" cx="320" cy="75" r="35"/>
+      <path fill="#9BBFB0" d="M0 90Q100 25 201 87C233 106 257 81 304 91S377 27 480 64V156H0Z"/>
+      <path fill="#6CA293" d="M0 49Q52 58 84 86T202 108Q241 107 291 125Q326 108 380 93T480 55V154H0Z"/>
+      <path fill="#3C7768" d="M0 91Q22 77 32 91Q47 80 53 95Q63 87 73 102Q89 91 100 112L212 137H0ZM480 95L461 94Q449 82 437 98Q418 87 400 112Q388 101 375 117L320 138H480Z"/>
+      <path fill="url(#water)" d="M0 135H480V268H0Z"/>
+      <path stroke-linecap="round" fill="none" stroke="#DCEBC6" stroke-width="2.5" d="M303 142H341M322 149H350M286 155H332M310 164H361M263 172H310M303 183H355M270 199H322M312 216H335M233 223H291M212 161H229M101 173H138M183 201H202M172 227H190"/>
+      <path fill="#295950" d="M-4 100 348 119V123L-4 110ZM58 110V158H81V110ZM172 114V148H190V114ZM269 118V141H282V118ZM326 122V137H332V122Z"/>
+      <path fill="none" stroke="#295950" stroke-width="2.4" d="M0 91 344 113M33 93V103M70 95V105M107 97V107M144 99V109M181 101V111M218 103V113M255 105V115M292 107V117M329 111V119"/>
+      <path fill="#225E51" d="M480 113Q435 102 418 129Q385 121 367 136L323 140L480 155ZM0 139L104 149L163 162L0 179Z"/>
+      <path fill="#D4F876" d="M0 173 87 166 160 163 78 171 0 183Z"/>
+      <path stroke="#35675E" stroke-width="2.3" fill="none" stroke-linecap="round" d="M208 47Q216 46 220 53Q223 47 229 46M235 32Q242 32 245 36Q248 30 256 30M252 61Q258 59 262 64Q266 59 271 59"/>
+      <path fill="#11443E" d="M453 0Q404 61 411 135Q424 128 440 136Q433 106 438 79L480 38V16L440 60L470 0ZM419 77L375 42L378 49L423 91Z"/>
+      <path fill="#1C5146" d="M332 0Q293 20 349 32Q362 58 394 43Q427 59 448 27Q468 42 480 33V0Z"/>
+      <path fill="#245F50" d="M360 0Q364 22 401 19Q416 35 441 19L480 11V0Z"/>
+      <path fill="#164A41" d="M480 199Q431 179 414 204Q365 195 349 218L280 268H480Z"/>
+      <g transform="translate(367 86)">
+        <path fill="#103635" d="M-4-3H19V130H-4Z"/><path fill="#FDF2C7" d="M0 0H15V127H0Z"/>
+        <path stroke="#DC6736" stroke-width="8" stroke-dasharray="12 12" d="M4 0V127"/>
+        <path stroke="#103635" stroke-width="5" stroke-dasharray="2 4" d="M12 1V127"/>
+      </g>
+      <path fill="none" stroke="#C7DFAC" stroke-width="2.5" stroke-linecap="round" d="M348 214H389M361 220H405M343 224H371"/>
+      <path fill="#113C37" d="M0 198Q59 202 93 218Q191 251 296 268H0ZM480 214L430 219L391 239L272 268H480Z"/>
+      <g fill="#163F39"><use href="#reed" x="26" y="222"/><use href="#reed" x="83" y="236"/><use href="#reed" x="455" y="221"/><use href="#reed" x="414" y="242"/></g>
+      <g fill="#83B776"><use href="#reed" x="49" y="244"/><use href="#reed" x="442" y="253"/></g>
+      <g fill="#D4F876"><path d="M18 258V228L24 242L32 231L28 251L51 244L28 258ZM433 268L427 246L442 258L454 231L452 257L473 241L464 268Z"/></g>
+    </svg>
+    <figcaption class="row"><span>《河边记录》 · 虚构文字稿练习</span><span class="mono">00:48</span></figcaption>
+  </figure>
 </section>
-<section class="grid"><nav aria-label="选择任务"><span class="mono">开始自己的项目</span>
-<button type="button" aria-pressed="true"><strong>环境检查</strong><small>Python 3.12 或以上</small></button>
-<button type="button" aria-pressed="false"><strong>比较方案</strong><small>只需要访谈文字稿</small></button>
-<button type="button" aria-pressed="false"><strong>制作预览</strong><small>原片、时间码与 FFmpeg</small></button>
-</nav>
-<article>
-<h2 id="title">在 Windows 上运行工作室</h2>
-<p id="desc"></p>
-<div id="fields" hidden>
-<label>目标秒数<input id="duration" type="number" min="1" step="1" value="210"></label>
-<label>选择方案<select id="option"><option value="A">A · 顺叙</option><option value="B">B · 重组</option></select></label>
-<label id="subtitle-options" hidden>画面字幕<select id="caption-mode"><option value="original">原文</option><option value="paired">中文在上，英文在下（自备译文）</option></select></label>
-<label>必留原声所在秒数（可选）<input id="marks" type="text" placeholder="例　43.2, 110, 176.5" autocomplete="off"></label>
-</div>
-<ol><li>在解压目录空白处右键，选择“在终端中打开”，使用 Windows PowerShell。</li><li id="step2"></li></ol>
-<div class="row codehead"><h3>PowerShell</h3><button type="button" id="copy">复制命令</button></div>
-<pre id="commands" aria-label="PowerShell 命令" tabindex="0"></pre>
-<p id="message" role="status"></p><p id="outcome"></p><p id="hint"></p>
-<noscript>浏览器未启用脚本。可打开 README.md 查看完整命令。</noscript>
-</article></section>
-<footer><span>本页不执行命令，不读取素材，不联网。</span><div><a href="./README.md">入门说明</a><a href="./DEPENDENCIES.md">依赖与排障</a><a href="./THIRD_PARTY_NOTICES.md">组件说明</a></div></footer>
+<section id="tour" aria-labelledby="tour-title">
+  <div class="row section-title">
+    <h2 id="tour-title">跟着中文窗口做一次试剪</h2>
+    <small>本页只显示步骤，请在工作室窗口里操作。</small>
+  </div>
+  <div class="grid">
+    <div class="rail" role="group" aria-label="查看窗口操作步骤">
+      <button type="button" aria-pressed="true" aria-controls="setup"><span>01</span>环境配置</button>
+      <button type="button" aria-pressed="false" aria-controls="agent"><span>02</span>接入 Agent</button>
+      <button type="button" aria-pressed="false" aria-controls="plan"><span>03</span>访谈选段</button>
+      <button type="button" aria-pressed="false" aria-controls="preview"><span>04</span>试剪与修订</button>
+    </div>
+    <div>
+      <section class="panel" id="setup" aria-labelledby="setup-title">
+        <h3 id="setup-title">选一种环境，点窗口里的下载按钮</h3>
+        <p class="muted">用普通 Windows 账户即可。两种环境都能在本机选段、接入 Agent。</p>
+        <div class="install">
+          <div><strong>下载并配置试剪环境</strong><small>要看带字幕的 MP4，选这一项。包含 Python、FFmpeg 和 ffprobe。</small></div>
+          <span class="mono">约 122 MiB</span>
+        </div>
+        <div class="install">
+          <div><strong>下载并配置文字环境</strong><small>只比较两版文字方案，选这一项。仅下载 Python，以后可补装试剪工具。</small></div>
+          <span class="mono">约 13 MiB</span>
+        </div>
+        <p class="note">下载来自 python.org、Gyan.dev 或 GitHub GyanD，校验后解压。配置完成会测试本机工具。首次试剪还要通过离线隔离检查。这里不安装转录模型、外部客户端或完整制作环境。</p>
+        <details><summary>已有离线 ZIP，或只能用 Setup.cmd</summary>
+          <p>将 <code>python-3.14.11-embed-amd64.zip</code> 和 <code>ffmpeg-9.0.2-essentials_build.zip</code> 原样放在同一个本地文件夹。点「从本机 ZIP 配置」并选择该文件夹。工作室源码 ZIP 不能代替这两个工具包。</p>
+          <p>在备用控制台 <b>Setup.cmd</b> 中，输入 1 下载试剪工具，2 下载文字工具，3 指定离线文件夹，0 取消。配置后可重新打开 Studio.cmd，或用下方命令生成器。</p>
+        </details>
+        <details><summary>工具和文件保存在哪里？</summary>
+          <p>默认保存在 <code>%LOCALAPPDATA%\DirectorVideoStudio\r19</code>，不修改系统 PATH。每个解压位置有独立配置和工作区。移动源码后需在新位置重新配置。点「检查本机连接」可复查本机工具。</p>
+        </details>
+        <button type="button" class="next" data-next="plan">跳过 Agent，先练习选段 →</button>
+      </section>
+      <section class="panel" id="agent" aria-labelledby="agent-title" hidden>
+        <h3 id="agent-title">用自己的客户端调用工作室</h3>
+        <p>这一步可跳过。先在窗口里点「测试本机 MCP」。通过后，再按你的客户端查看接入步骤。</p>
+        <label class="note">查看客户端说明
+          <select id="client">
+            <option value="claude">Claude Code</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="gemini">Gemini CLI</option>
+            <option value="codex">Codex</option>
+            <option value="vscode">VS Code</option>
+            <option value="deepseek">DeepSeek 工具调用</option>
+            <option value="mcp">其他 MCP 客户端</option>
+          </select>
+        </label>
+        <p id="client-help" aria-live="polite"></p>
+        <p id="client-confirm"></p>
+        <div class="prompt" aria-label="客户端试用语">
+          <strong>接入后，在客户端里试一句</strong>
+          <p id="prompt">调用 studio_demo，比较 A、B 两版的时长，告诉我在哪里看结果。</p>
+          <div class="row"><button type="button" class="light" id="copy-prompt">复制试用语</button><span role="status" id="prompt-status"></span></div>
+        </div>
+        <p class="note">请在客户端里批准工具权限，确认能收到调用结果。本机 MCP 通过只说明本机工具可用。使用自己的材料时，在窗口点「打开收件箱」，放入文字稿，只告诉 Agent 文件名。外部客户端可能把对话和工具结果发给模型，请先核对数据权限。</p>
+        <button type="button" class="next" data-next="plan">看访谈选段步骤 →</button>
+      </section>
+      <section class="panel" id="plan" aria-labelledby="plan-title" hidden>
+        <h3 id="plan-title">先用《河边记录》练习</h3>
+        <p>在「访谈选段」点「使用示例」。这份虚构文字稿长 48 秒，目标时长默认 40 秒，无需提供原片。</p>
+        <ol>
+          <li>点「生成 A / B 方案」，查看每版时长、段数和复听位置。</li>
+          <li>点「比较两版剪法」，对照 A 版顺叙和 B 版重组。点跳剪位置，读一读前后原话。</li>
+        </ol>
+        <h3>换成自己的访谈</h3>
+        <p>点「选择文件」或拖入一份 UTF-8 的 SRT、JSON 或 TXT。填写希望保留的原声秒数，再次生成方案。工作室只保存副本，点「选段文件」可查看本次记录。</p>
+        <p class="note">文件最多 1 MiB、4096 段。无时间码的文字只做分析。准备试剪时，请使用与原片对应的带时间码文字稿，别把示例配到自己的原片上。</p>
+        <button type="button" class="next" data-next="preview">看试剪与修订步骤 →</button>
+      </section>
+      <section class="panel" id="preview" aria-labelledby="preview-title" hidden>
+        <h3 id="preview-title">用自己的原片试剪一次</h3>
+        <p>需已配置试剪环境，并用这部原片的文字稿生成两版方案。请准备零点起始、恒定帧率的本地原片。</p>
+        <ol>
+          <li>点「选择试剪版本」，选 A 或 B，再点「选择原片」。可先点「核对选段」。</li>
+          <li>本人核实有权试剪、文字稿和原片起点及时间轴一致后，勾选两项确认，点「授权一次并试剪」。等操作结束再关闭窗口。</li>
+          <li>点「打开审片页」或「本次 MP4」，完整看听原声、剪口和字幕。这里生成带原文字幕的草稿，仍需本人审片。</li>
+        </ol>
+        <h3>只改一处 SRT 字幕</h3>
+        <p>在「修订一处 SRT 字幕」中输入只出现一次的原文和替换文字，点「另存并更新选段」。旧稿保留。核对新方案后，重新确认试剪，再用「上次 MP4」对照。</p>
+        <p class="note">需要指定必留原声或制作中英双语字幕，可使用下方命令生成器。</p>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section id="terminal" aria-labelledby="terminal-title">
+  <div class="row section-title">
+    <h2 id="terminal-title">PowerShell 命令生成器</h2>
+    <label class="runtime">运行环境
+      <select id="runtime">
+        <option value="portable">便携模式 · 已用窗口配置</option>
+        <option value="manual">手动模式 · 自备 Python</option>
+      </select>
+    </label>
+  </div>
+  <p id="runtime-note" class="muted"></p>
+  <div class="grid commands">
+    <nav aria-label="选择命令任务">
+      <button type="button" aria-pressed="true"><strong>环境检查</strong><small id="check-hint">查看工作区和本机连接</small></button>
+      <button type="button" aria-pressed="false"><strong>比较方案</strong><small>只需访谈文字稿</small></button>
+      <button type="button" aria-pressed="false"><strong>制作预览</strong><small>原片、时间码与试剪工具</small></button>
+    </nav>
+    <article aria-labelledby="title">
+      <h3 id="title">检查便携环境</h3>
+      <p id="desc"></p>
+      <div id="fields" hidden>
+        <label>目标秒数<input id="duration" type="number" min="1" max="999999" step="1" value="210"></label>
+        <label>选择方案<select id="option"><option value="A">A · 顺叙</option><option value="B">B · 重组</option></select></label>
+        <label id="subtitle-options" hidden>画面字幕<select id="caption-mode"><option value="original">原文</option><option value="paired">中文在上，英文在下（自备译文）</option></select></label>
+        <label>必留原声所在秒数（可选）<input id="marks" type="text" placeholder="例　43.2, 110, 176.5" autocomplete="off" aria-describedby="hint"></label>
+      </div>
+      <ol>
+        <li>在解压目录空白处右键，选择「在终端中打开」，使用 Windows PowerShell。</li>
+        <li id="step2"></li>
+      </ol>
+      <div class="row codehead"><strong>PowerShell</strong><button type="button" id="copy">复制命令</button></div>
+      <pre id="commands" aria-label="PowerShell 命令" tabindex="0"></pre>
+      <p id="message" role="status"></p>
+      <p id="outcome"></p><p id="hint"></p>
+    </article>
+  </div>
+</section>
+<noscript>
+  <p>浏览器未启用脚本。可直接双击 Studio.cmd 或打开 Demo.html。请打开 README.md 查看命令。</p>
+</noscript>
+<footer>
+  <span>本页不执行命令，不读取素材，不联网。</span>
+  <div class="links"><a href="./README.md">入门说明</a><a href="./DEPENDENCIES.md">依赖与排障</a><a href="./THIRD_PARTY_NOTICES.md">组件说明</a></div>
+</footer>
 </main>
 <script>
+"use strict";
 const el = id => document.getElementById(id);
+const pages = Array.from(document.querySelectorAll(".rail button"));
+function showPage(id) {
+  pages.forEach(button => {
+    const target = button.getAttribute("aria-controls");
+    const active = target === id;
+    button.setAttribute("aria-pressed",String(active));
+    el(target).hidden = !active;
+  });
+}
+pages.forEach(button => button.addEventListener("click", () => showPage(button.getAttribute("aria-controls"))));
+document.querySelectorAll("[data-next]").forEach(button => button.addEventListener("click", () => {
+  showPage(button.dataset.next);
+  pages.find(page => page.getAttribute("aria-pressed")==="true").focus({preventScroll:true});
+  el("tour").scrollIntoView();
+}));
+
+const clientInfo = {
+  claude: "选择 Claude Code，点「检查配置」。工作室默认使用生成的 Claude-Code 项目，配置文件是 .mcp.json。点「打开配置目录」后，用 Claude Code 打开该项目。",
+  vscode: "选择 VS Code，点「检查配置」。工作室默认使用生成的 VS-Code 项目，配置文件是 .vscode/mcp.json。点「打开配置目录」后，用 VS Code 打开该项目。",
+  antigravity: "选择 Antigravity，点「检查配置」。查看当前用户的 .gemini/config/mcp_config.json 是否需要添加 director-video。",
+  gemini: "选择 Gemini CLI，点「检查配置」。查看当前用户的 .gemini/settings.json。重新打开客户端后，请本人核对工作区信任提示。",
+  codex: "选择 Codex，点「检查配置」。查看当前 Codex 的 config.toml。默认位于用户目录的 .codex 下，指定过 CODEX_HOME 时以该目录为准。",
+  deepseek: "选择「DeepSeek 工具调用」，点「打开配置目录」。把 tools.json 和 dispatch.json 交给支持工具调用的宿主程序接入。这里不配置网页版、密钥，也不代发模型请求。",
+  mcp: "选择「其他 MCP 客户端」，点「打开配置目录」。在支持本机 stdio 的客户端中参考 server.json 添加 director-video，保留已有服务。"
+};
+function updateClient() {
+  const name = el("client").value;
+  el("client-help").textContent = clientInfo[name];
+  el("client-confirm").textContent = ["deepseek","mcp"].includes(name)
+    ? "配置包含本机路径，请勿公开分享。"
+    : "已有相同配置时直接核对工具。若提示需要写入，先核对目标文件，保存工作并关闭该客户端，再点「确认写入…」。已有文件会先备份。完成后重开客户端。";
+  el("prompt-status").textContent = "";
+}
+el("client").addEventListener("change",updateClient);
+updateClient();
+
 const buttons = Array.from(document.querySelectorAll("nav button"));
 let step = 0;
-const guide = [
- ["在 Windows 上运行工作室","先确认本机 Python 可用。工作台示例不需要 Git、账号或媒体工具。","复制下方命令并粘贴到终端。确认脚本所在目录和命令内容后运行。","看到 READY_OFFLINE_DEMO 后，按输出的 workbench_html 路径打开工作台。","如未安装 Python，请先读依赖说明。脚本不会替你安装软件。"],
- ["先在文字稿里找故事","可用 SRT、JSON 或 TXT。比较页会标出两版的开场、结尾、关键问答和需要复听的地方。","选择时长和方案。运行命令后按提示粘贴文字稿路径，输入人物和话题。","查看输出目录的 compare.html。缺少时间码时只做文本分析，素材太短时会说明原因。","必留秒数使用原片时钟，多个标记用逗号分开。首个标记优先用于 B 版开篇。"],
- ["制作原声素材预览","准备有权试剪的本地原片、同时间轴的字幕、独立版 ffmpeg.exe 与 ffprobe.exe。请使用普通 Windows 账号。","按提示填写路径。请如实填写本机试剪授权和字幕时间轴依据。按回车留空会停止。","在输出目录的 material-preview 中打开 review.html 即可按提示核听。也可以直接打开 preview.mp4，字幕已压入画面。","原片需为从零开始的恒定帧率，工具需支持 H.264、AAC 和 libass。只生成预览，正式成片仍要单独审核。"]
-];
-const prefix = "powershell -NoProfile -ExecutionPolicy Bypass -File .\\";
+const run = "powershell -NoProfile -ExecutionPolicy Bypass -File .\\";
+const setup = run+"setup-windows.ps1";
 const safe = "if ($LASTEXITCODE -ne 0) { throw '请查看上一条命令的报错' }";
-const ask = (key, prompt) => "$"+key+" = (Read-Host '"+prompt+"').Trim().Trim([char]34)\nif (-not $"+key+") { throw '未填写，已停止' }";
+// User-supplied text and paths stay in PowerShell variables, outside the generated code.
+const ask = (key, prompt) => "$"+key+" = (Read-Host '"+prompt+"').Trim().Trim([char]34)\n"+
+  "if (-not $"+key+" -or $"+key+" -match '^[-]|[\"\\r\\n]') { throw '输入为空、以短横线开头或包含双引号，已停止' }";
+const marksHint = "必留秒数使用原片时钟，多个标记用逗号分开。首个标记优先用于 B 版开篇。";
+function guide(portable, bilingual) {
+  if (!step) return portable ? [
+    "检查便携环境",
+    "列出本次配置、客户端目录、收件箱和记录目录，再调用本机 MCP 工具并检查各项能力。",
+    "核对命令，复制并粘贴到终端运行。此命令不会下载工具或修改外部客户端配置。",
+    "MCP_OK 表示本机工具响应正常。READY_OFFLINE_DEMO 表示可以使用离线示例。",
+    "试剪能力显示 PREFLIGHT_REQUIRED 时，仍需通过首次试剪的隔离检查。外部客户端需另行授权。"
+  ] : [
+    "初始化并检查手动环境",
+    "使用本机 Python 3.12 或以上版本，初始化配置、生成离线工作台并检查各项能力。",
+    "核对命令，复制并粘贴到终端运行。脚本不会替你安装 Python。",
+    "看到 READY_OFFLINE_DEMO 后，按输出的 workbench_html 路径打开工作台。",
+    "这只确认离线示例可用。完整媒体工具、原生审片等能力请分别查看检查结果。"
+  ];
+  if (step===1) return [
+    "先在文字稿里找故事",
+    "可用 SRT、JSON 或 TXT。比较页会标出两版的开场、结尾、关键问答和需要复听的地方。",
+    "核对并运行命令。按提示输入文字稿路径、受访人物和话题，直接回车留空会停止。",
+    "在终端输出的 Interview-… 目录中打开 compare.html。缺少时间码时只做文字分析，素材不足时会说明原因。",
+    marksHint
+  ];
+  return [
+    "制作原声素材预览",
+    "请准备有权试剪的本地原片和同时间轴的字幕。"+(portable
+      ? "需在窗口中完成「下载并配置试剪环境」，也可用离线 ZIP 配置。"
+      : "首次运行需提供独立版 ffmpeg.exe 和 ffprobe.exe，支持 H.264、AAC 和 libass。"),
+    "核对并运行命令，按提示输入文件路径，如实填写本机试剪授权和时间轴依据。"+(bilingual
+      ? "使用 16:9 英文访谈。命令会生成 bilingual.json，请填好每个 zh 字段，保存后回到终端按回车。"
+      : "输入必填信息时直接回车留空会停止。"),
+    "在输出目录的 material-preview 中打开 review.html 按提示核听，或直接打开已压入字幕的 preview.mp4。这里只生成草稿。",
+    "原片需从零开始并保持恒定帧率。"+marksHint
+  ];
+}
+
 function render() {
- const [title,desc,second,outcome,hint]=guide[step];
- Object.entries({title,desc,step2:second,outcome,hint}).forEach(([k,v])=>el(k).textContent=v);
- el("fields").hidden=step===0;el("message").textContent="";
- el("subtitle-options").hidden=step!==2;
- const bilingual=step===2&&el("caption-mode").value==="paired";
- if(bilingual) el("step2").textContent="使用 16:9 英文访谈。命令会生成本地翻译表。在表中填好每个 zh 字段，保存后回到终端按回车。";
- buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===step)));
- let lines=[];
- if (!step) lines=[prefix+"setup-windows.ps1 --launch-demo",safe,prefix+"start-studio.ps1 doctor"];
- else {
- const duration=el("duration").value;
- const marks=el("marks").value.trim().split(/[,，\s]+/).filter(Boolean);
- const opt=el("option").value;
- if(!/^[1-9]\d{0,5}$/.test(duration)||!["A","B"].includes(opt)||marks.some(m=>!/^\d{1,7}(?:\.\d{1,6})?$/.test(m))){
-   el("message").textContent="请用正整数填写时长，标记只填写非负秒数。";
-   el("commands").textContent="";el("copy").disabled=true;return;
- }
- const preview=step===2;
- lines.push("$base = Join-Path $env:USERPROFILE '.video-director'","$out = Join-Path $env:USERPROFILE ('Interview-' + [guid]::NewGuid().ToString('N').Substring(0,8))");
- if(preview) lines.push("$config = Join-Path $base 'preview.json'","$tools = Join-Path $base 'preview-tools'",
-  "if (-not (Test-Path -LiteralPath (Join-Path $tools 'installed-tools.json'))) {",
-  ask('ff','ffmpeg.exe 完整路径'),ask('fp','ffprobe.exe 完整路径'),
-  prefix+'start-studio.ps1 configure-runtime --preview-only --out $tools --ffmpeg $ff --ffprobe $fp',safe,'}',
-  prefix+'setup-windows.ps1 --config $config --runtime-dir $tools',safe,ask('media','原片完整路径'),ask('rights','本机试剪授权依据'),ask('timing','字幕与原片时间一致的依据'));
- else lines.push(prefix+"setup-windows.ps1",safe);
- lines.push(ask("sub","访谈转录或字幕的完整路径"),ask("person","受访人物"),ask("topic","本期主题"),
- prefix+"start-studio.ps1 import-interview "+(preview?"--config $config --media $media ":"")+"--transcript $sub --out $out --subject $person --topic $topic --target-duration "+duration+" --option "+opt+marks.map(m=>" --anchor-second "+m).join(""),safe,'Write-Output $out');
- if(preview) {
-  const draft=prefix+"start-studio.ps1 local --config $config --output-root $out --timeout 1800 --memory-mib 3072 --media $media interview-draft --rights-basis $rights --timebase-evidence $timing";
-  lines.push("if (-not (Test-Path -LiteralPath (Join-Path $out 'edit_brief.json'))) { throw '请先检查时间码与文字稿' }");
-  if(bilingual) lines.push(draft+" --prepare-bilingual",safe,
-    "Write-Output (Join-Path $out 'bilingual.json')",
-    "[void](Read-Host '请打开上面列出的文件，仅填写每个 zh 字段，保存后按回车')");
-  lines.push(draft+(bilingual?" --bilingual":"")+" --preview",safe,"Write-Output (Join-Path $out 'material-preview\\preview.mp4')");
- }
- }
- el("commands").textContent="& {\n"+lines.join("\n")+"\n}";
- el("copy").disabled=false;
+  const portable = el("runtime").value==="portable";
+  const preview = step===2;
+  const bilingual = preview && el("caption-mode").value==="paired";
+  const [title,desc,step2,outcome,hint] = guide(portable,bilingual);
+  Object.entries({title,desc,step2,outcome,hint}).forEach(([key,value]) => el(key).textContent=value);
+  el("runtime-note").textContent = portable
+    ? "沿用 Studio.cmd 或 Setup.cmd 在本目录配置的工具。只在窗口里操作时，无需运行这些命令。"
+    : "使用独立的 Python 3.12+ 和手动配置。与便携环境分开，试剪时需自备 FFmpeg 和 ffprobe。";
+  el("check-hint").textContent = portable ? "查看工作区和本机连接" : "Python 3.12 或以上";
+  el("fields").hidden = !step;
+  el("subtitle-options").hidden = !preview;
+  el("message").textContent = "";
+  el("message").classList.remove("error");
+  buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===step)));
+  const studio = run + (portable ? "start-studio.ps1 portable " : "start-studio.ps1 ");
+  let lines = [];
+  if (!step) {
+    lines = portable ? [studio+"paths",safe,studio+"check-agents",safe,studio+"doctor",safe]
+                     : [setup+" --launch-demo",safe,studio+"doctor",safe];
+  } else {
+    const duration = el("duration").value;
+    const marks = el("marks").value.trim().split(/[,，\s]+/).filter(Boolean);
+    const opt = el("option").value;
+    if (!/^[1-9]\d{0,5}$/.test(duration) || !["A","B"].includes(opt) ||
+        marks.some(mark => !/^\d{1,7}(?:\.\d{1,6})?$/.test(mark))) {
+      el("message").textContent = "请填写 1 到 999999 的整数秒数。必留标记只能是非负秒数，最多 7 位整数和 6 位小数。";
+      el("message").classList.add("error");
+      el("commands").textContent = "";
+      el("copy").disabled = true;
+      return;
+    }
+    lines.push("$out = Join-Path $env:USERPROFILE ('Interview-' + [guid]::NewGuid().ToString('N').Substring(0,8))");
+    if (portable) {
+      lines.push("$paths = "+studio+"paths | ConvertFrom-Json",safe);
+      if (preview) lines.push("if ($paths.config -notlike '*\\preview.json') { throw '请先在 Studio.cmd 中配置试剪环境' }");
+    } else if (preview) {
+      lines.push("$base = Join-Path $env:USERPROFILE '.video-director'",
+        "$config = Join-Path $base 'preview.json'","$tools = Join-Path $base 'preview-tools'",
+        "if (-not (Test-Path -LiteralPath (Join-Path $tools 'installed-tools.json'))) {",
+        ask("ff","ffmpeg.exe 完整路径"),ask("fp","ffprobe.exe 完整路径"),
+        studio+"configure-runtime --preview-only --out $tools --ffmpeg $ff --ffprobe $fp",safe,"}",
+        setup+" --config $config --runtime-dir $tools",safe);
+    } else lines.push(setup,safe);
+    if (preview) lines.push(ask("media","原片完整路径"),ask("rights","本机试剪授权依据"),ask("timing","字幕与原片时间一致的依据"));
+    const config = preview && !portable ? " --config $config" : "";
+    lines.push(ask("sub","访谈转录或字幕的完整路径"),ask("person","受访人物"),ask("topic","本期主题"),
+      studio+"import-interview"+config+(preview?" --media $media":"")+
+      " --transcript $sub --out $out --subject $person --topic $topic --target-duration "+duration+
+      " --option "+opt+marks.map(mark=>" --anchor-second "+mark).join(""),safe,"Write-Output $out");
+    if (preview) {
+      const draft = studio+"local"+config+" --output-root $out --timeout 1800 --memory-mib 3072 --media $media interview-draft --rights-basis $rights --timebase-evidence $timing";
+      lines.push("if (-not (Test-Path -LiteralPath (Join-Path $out 'edit_brief.json'))) { throw '请先检查时间码与文字稿' }");
+      if (bilingual) lines.push(draft+" --prepare-bilingual",safe,
+        "Write-Output (Join-Path $out 'bilingual.json')",
+        "[void](Read-Host '请打开上面列出的文件，仅填写每个 zh 字段，保存后按回车')");
+      lines.push(draft+(bilingual?" --bilingual":"")+" --preview",safe,"Write-Output (Join-Path $out 'material-preview\\preview.mp4')");
+    }
+  }
+  el("commands").textContent = "& {\n"+lines.join("\n")+"\n}";
+  el("commands").scrollTop = 0;
+  el("copy").disabled = false;
 }
 buttons.forEach((b,i)=>b.addEventListener("click",()=>{step=i;render()}));
-["marks","duration","option","caption-mode"].forEach(k=>el(k).addEventListener("input",render));
-el("copy").addEventListener("click",async()=>{
- try {await navigator.clipboard.writeText(el("commands").textContent);el("message").textContent="命令已复制。请在解压目录的 PowerShell 中运行。"}
- catch {const r=document.createRange();r.selectNodeContents(el("commands"));const s=window.getSelection();s.removeAllRanges();s.addRange(r);el("message").textContent="浏览器限制了剪贴板。命令已选中，按 Ctrl+C 复制。"}
-});
+["runtime","marks","duration","option","caption-mode"].forEach(k=>el(k).addEventListener("input",render));
+
+async function copyText(source,status,success) {
+  const content = source.textContent;
+  if (!content) return;
+  try {
+    await navigator.clipboard.writeText(content);
+    if (source.textContent===content) status.textContent = success;
+  } catch {
+    if (source.textContent!==content) return;
+    const range = document.createRange();
+    range.selectNodeContents(source);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    status.textContent = "浏览器限制了剪贴板。文字已选中，可按 Ctrl+C 或长按复制。";
+  }
+}
+el("copy").addEventListener("click",()=>copyText(el("commands"),el("message"),"命令已复制。核对后请在解压目录的 PowerShell 中运行。"));
+el("copy-prompt").addEventListener("click",()=>copyText(el("prompt"),el("prompt-status"),"已复制，请粘贴到已接入的客户端中。"));
 render();
 </script>
-</body></html>
+</body>
+</html>

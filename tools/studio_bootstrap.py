@@ -1,4 +1,4 @@
-"""Windows 一键安装、环境检测、许可合规依赖规划与隔离运行时配置校验引擎。
+﻿"""Windows 一键安装、环境检测、许可合规依赖规划与隔离运行时配置校验引擎。
 
 设计红线：
 - 绝不捆绑未经许可的第三方二进制、模型权重或字体；
@@ -416,16 +416,26 @@ def probe_runtime_tool(key: str, path: Path | None) -> dict[str, Any]:
 def _vendor_probe(python: str | None, vendor: Path | None) -> dict[str, Any]:
     if not python or not vendor or not vendor.is_dir():
         return {"ok": False, "summary": "缺少配置的 Python 或 reviewer_runtime/vendor"}
+    command = [
+        python, "-B", "-I", "-c",
+        "import sys; sys.path.insert(0,sys.argv[1]); import PIL.Image, numpy, cv2, webrtcvad; "
+        "from pathlib import Path; "
+        "print(PIL.__version__,numpy.__version__,cv2.__version__); "
+        "sys.exit('Bundled reviewer NumPy version must be 2.2.6') "
+        "if (Path(sys.argv[1])/'numpy').is_dir() and numpy.__version__ != '2.2.6' else None", str(vendor),
+    ]
     try:
-        proc = subprocess.run(
-            [python, "-B", "-I", "-c",
-             "import sys; sys.path.insert(0,sys.argv[1]); import PIL.Image, numpy, cv2, webrtcvad; "
-             "from pathlib import Path; "
-             "print(PIL.__version__,numpy.__version__,cv2.__version__); "
-             "sys.exit('Bundled reviewer NumPy version must be 2.2.6') "
-             "if (Path(sys.argv[1])/'numpy').is_dir() and numpy.__version__ != '2.2.6' else None", str(vendor)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
-        )
+        # Native packages can take longer on the first load after extraction.
+        # Only retry a timeout. A wrong binary or a missing package needs a real fix.
+        for limit in (15, 45):
+            try:
+                proc = subprocess.run(command, capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=limit)
+                break
+            except subprocess.TimeoutExpired:
+                if limit == 45:
+                    return {"ok": False, "summary": "审片组件加载两次超时。请检查本机负载和依赖目录，稍后重试。",
+                            "path": str(vendor)}
         summary = (proc.stdout if not proc.returncode else proc.stderr).strip()[-240:]
         version = _parse_version_tuple(summary)
         ok = proc.returncode == 0 and bool(version and version >= DEPENDENCY_CATALOG["pillow"]["min_version"])

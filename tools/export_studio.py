@@ -1,4 +1,4 @@
-"""Allowlisted, history-free local source export. Never publishes anything."""
+﻿"""Allowlisted, history-free local source export. Never publishes anything."""
 import argparse, hashlib, json, re, os
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -57,6 +57,12 @@ FILES += ['tools/test_r18_acl_recovery.py','tools/test_r18_alignment.py',
           'tools/test_r18_audio_records.py','tools/test_r18_dialogue.py','tools/test_r18_material.py']
 FILES += ['modules/video-director-agent/editorial-quality/v3/'+n+'.md'
           for n in ('ARCHITECTURE','KNOWLEDGE','STORYTELLING','VISUAL_AESTHETICS')]
+FILES += ['Setup.cmd','Studio.cmd','prepare-studio.ps1','AGENT_CLIENTS.md',
+          'tools/portable-paths.ps1','tools/portable-download.ps1','tools/portable-lock.json',
+          'tools/studio_agent.py','tools/studio_agent_preview.py','tools/studio_clients.py',
+          'tools/studio_connect.py','tools/studio_portable.py','tools/studio_desktop.py','tools/studio_window.ps1',
+          'tools/test_r19_agent.py','tools/test_r19_agent_preview.py','tools/test_r19_connect.py',
+          'tools/test_r19_portable.py','tools/test_r19_desktop.py']
 PUBLIC_NAMES={'README.public.md':'README.md','public.gitignore':'.gitignore'}
 DIRS=[]  # New files require explicit source review; never recursively export user additions.
 ALLOWED_SUFFIX={'.py','.json','.md','.toml','.mjs','.ps1','.html','.css','.js'}
@@ -93,7 +99,7 @@ def scan(root):
                 continue
             if name in dirs:
                 continue
-            if rel != '.gitignore' and p.suffix.lower() not in ALLOWED_SUFFIX:
+            if rel not in ('.gitignore', 'Setup.cmd', 'Studio.cmd') and p.suffix.lower() not in ALLOWED_SUFFIX:
                 findings.append({'file': rel, 'kind': 'unapproved_type'})
                 continue
             try:

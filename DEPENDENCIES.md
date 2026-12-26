@@ -1,10 +1,48 @@
 ﻿# 依赖、配置与运行权限
 
-公开包只含源码、模板、虚构示例和测试。Python、媒体程序、模型、字体和个人素材由用户另行准备。安装脚本不下载软件、不代为接受协议、不修改系统 PATH 或执行策略。旧参数 `--apply-deps` 已禁用。
+源码 ZIP 不随附解释器、媒体程序、模型、字体或私人素材。Windows x64 推荐便携环境。已经维护 Python 和媒体程序的用户可以跳到[手动方式](#先验证离线功能)。两者分开配置。
+
+## 便携环境
+
+先检查来源、脚本以及[依赖清单和校验值](tools/portable-lock.json)。普通用户完整解压后双击 `Studio.cmd`，选择下载文字工具、下载试剪工具或从本机 ZIP 配置。只打开窗口不会请求下载。备用控制台 `Setup.cmd` 中，1 配置试剪，2 只配文字，3 选择两个原始 ZIP 所在的目录，0 取消。没有自动安装付费插件、模型、外部客户端或完整审片环境。
+
+| 组件 | 固定安装包 | 用途 |
+| --- | --- | --- |
+| [Python 3.14.11 嵌入版](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip) | `python-3.14.11-embed-amd64.zip` | 文字规划、本机 Agent 工具、试剪入口 |
+| [Gyan FFmpeg 9.0.2 essentials](https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.2-essentials_build.zip) 或[同版镜像](https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip) | `ffmpeg-9.0.2-essentials_build.zip` | 试剪用 ffmpeg、ffprobe 和随附许可 |
+
+完整下载合计约 122 MiB。另留足解压、暂存和视频输出空间。程序按清单核对 ZIP 大小、SHA-256 和解压后的文件。校验只确认和清单相同，不证明发布者签名。使用前请核对 [Python 许可](https://docs.python.org/3/license.html)、[FFmpeg 许可说明](https://ffmpeg.org/legal.html) 和所选构建附带的许可。若自行搬运软件包，请确认符合相应分发条件。
+
+**断网安装**　在可联网的电脑上获取上表中原名 ZIP，放到一个本机文件夹，不要提前解压。在窗口中点击「从本机 ZIP 配置」，选择该文件夹即可。下面的独立命令是可选方式。仅 `-Download` 允许取回缺失安装包。离线目录只有 Python 时，最后一行改用 `-Mode Text`。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\prepare-studio.ps1 -Mode Preview -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File .\prepare-studio.ps1 -Mode Preview -Download
+```
+
+```powershell
+$cache = (Read-Host '存放原始压缩包的本机目录').Trim().Trim([char]34)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\prepare-studio.ps1 -Mode Preview -Cache $cache
+```
+
+**核对安装**　在原解压目录运行以下命令，或在工作室点击「检查本机连接」。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable paths
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable doctor
+```
+
+- `READY_OFFLINE_DEMO` 表示文字功能可用。`MCP_OK` 表示本地协议握手、工具清单和状态调用通过。外部客户端要[单独确认](AGENT_CLIENTS.md)。
+- `READY_FOR_PREVIEW_PREFLIGHT` 或 `preview_ready=true` 表示试剪工具通过安装检查。首次处理实际素材仍需 Windows AppContainer 隔离、媒体检查和授权。完成后核对 `DRAFT_ONLY`。没有自动生成可发布成片的权限。
+- 安装根目录默认在 `%LOCALAPPDATA%\DirectorVideoStudio\r19`。可在当前终端先把 `$env:DVS_PORTABLE_ROOT` 设为本机专用绝对目录，再从同一终端运行 `.\Studio.cmd`。之后也要沿用这个设置。避开 Git、共享盘、链接、源码内外层重叠目录、路径中的分号和过长的目录名。
+- `archives` 保存下载缓存。相同根目录下的多份源码可复用工具。每个源码路径分别使用 `sites` 内的独立配置和工作区。文字环境可直接补装试剪工具。移动源码后重新配置，先备份原工作区，并按[客户端恢复步骤](AGENT_CLIENTS.md#出错和恢复)核对旧的绝对路径。
+- 网络中断时保留 `.part`，用同一安装选项重试。缓存损坏、文件冲突或 `REPAIR_REQUIRED` 时，保留现有文件和任务，先核对缺失项目。缺少完整媒体目录可从缓存重新配置。已有工具损坏时换一个新根目录，避免手动混合两套组件。使用中的安装锁应等待前一次安装结束。
+- 移除前先关闭工作室和对应客户端，撤销相应连接。备份 `sites` 下的稿件、工作记录、试剪和个人配置。多个源码目录可能共用同一份运行时，确认没有其他工程依赖后再移除独立的工具与缓存目录。此过程不需要修改系统 PATH。
 
 ## 先验证离线功能
 
-在解压后的目录打开 Windows PowerShell。离线示例只需要 Python 3.12 或更新版本，无需 Git、FFmpeg、模型或账号。
+以下手动方式不下载软件，不修改系统 PATH 或执行策略。旧参数 `--apply-deps` 已禁用。在解压后的目录打开 Windows PowerShell。离线示例只需要 Python 3.12 或更新版本，无需 Git、FFmpeg、模型或账号。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1 --dry-run
@@ -32,6 +70,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 doctor
 | 审片依赖 | reviewer_runtime 下须有 vendor 子目录。准备与该解释器及 Windows 架构匹配的 NumPy、OpenCV、webrtcvad。Pillow 9+ 可以在该 Python 自身的 site-packages 或 vendor 中。请自行核对包的许可。 |
 | [Whisper](https://github.com/ggml-org/whisper.cpp) 与模型 | 仅无字幕转录需要。自行核对代码和权重许可，准备 bin\whisper-cli.exe 和 models\ggml-small.bin。已有 SRT、JSON 或 TXT 可跳过。 |
 | [Git](https://git-scm.com/) 2.30+ | 仅源码拉取与更新需要。ZIP 解压目录无需 .git。 |
+
+完整审片环境第一次加载本机库时可能较慢。首次 15 秒超时后会再尝试一次，最多等 45 秒。两次均超时请检查本机负载、依赖路径和访问权限。报缺库或版本不符时请先处理具体提示。窗口的便携试剪不需要这组审片库。
 
 ### 轻量预览
 

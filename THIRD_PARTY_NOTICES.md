@@ -1,7 +1,11 @@
-# Third-party inventory and release limits
+﻿# Third-party inventory and release limits
 
-No binary, model, font, media, cookie or private runtime is bundled. Optional
-installed dependencies remain the user's responsibility to obtain and configure.
+No binary, model, font, media, cookie or private runtime is bundled. Windows x64 users can
+choose a local ZIP cache or explicitly request downloads via Studio.cmd.
+The pinned archives and per-file hashes are in tools/portable-lock.json.
+Python 3.14.11 embeddable and Gyan FFmpeg 9.0.2 essentials are fetched separately
+from their respective publishers. The installer keeps their license files.
+See DEPENDENCIES.md for download locations and license information.
 This inventory does not claim a complete redistribution clearance.
 
 | Component | Evidence and current disposition |

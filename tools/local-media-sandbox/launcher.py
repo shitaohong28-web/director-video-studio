@@ -73,6 +73,8 @@ A.GetNamedSecurityInfoW.argtypes = [w.LPWSTR, w.DWORD, w.DWORD, P, P, c.POINTER(
 A.GetNamedSecurityInfoW.restype = w.DWORD
 A.SetNamedSecurityInfoW.argtypes = [w.LPWSTR, w.DWORD, w.DWORD, P, P, P, P]
 A.SetNamedSecurityInfoW.restype = w.DWORD
+A.GetSecurityDescriptorControl.argtypes = [P, c.POINTER(w.WORD), c.POINTER(w.DWORD)]
+A.GetSecurityDescriptorControl.restype = w.BOOL
 A.SetEntriesInAclW.argtypes = [w.DWORD, c.POINTER(EXPLICIT_ACCESS), P, c.POINTER(P)]
 A.SetEntriesInAclW.restype = w.DWORD
 A.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [P, w.DWORD, w.DWORD, c.POINTER(w.LPWSTR), P]
@@ -156,13 +158,23 @@ def same_dacl(left, right):
     def normalized(value):
         return re.sub(r'^D:([^()]*)', lambda m: 'D:'+m.group(1).replace('AI',''), value)
     return normalized(left)==normalized(right)
+
+def dacl_flags(descriptor):
+    # SetNamedSecurityInfoW otherwise re-enables inheritance on protected
+    # directories, including private 0700 folders created by Python 3.13+.
+    # Mirror the original control bit both for grants and for restoration.
+    control, revision = w.WORD(), w.DWORD()
+    check(A.GetSecurityDescriptorControl(descriptor, c.byref(control), c.byref(revision)))
+    return 4 | (0x80000000 if control.value & 0x1000 else 0)
+
+
 def restore_dacl(path, sddl):
     sd, acl = P(), P()
     present, defaulted = w.BOOL(), w.BOOL()
     check(A.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, c.byref(sd), None))
     try:
         check(A.GetSecurityDescriptorDacl(sd, c.byref(present), c.byref(acl), c.byref(defaulted)))
-        error_code(A.SetNamedSecurityInfoW(str(path), 1, 4, None, None, acl, None))
+        error_code(A.SetNamedSecurityInfoW(str(path), 1, dacl_flags(sd), None, None, acl, None))
     finally:
         K.LocalFree(sd)
 def grant(path, sid, access, inheritance=0):
@@ -172,7 +184,7 @@ def grant(path, sid, access, inheritance=0):
         entry = EXPLICIT_ACCESS(access, 1, inheritance, TRUSTEE(None, 0, 0, 0, sid))
         error_code(A.SetEntriesInAclW(1, c.byref(entry), old, c.byref(new)))
         try:
-            error_code(A.SetNamedSecurityInfoW(str(path), 1, 4, None, None, new, None))
+            error_code(A.SetNamedSecurityInfoW(str(path), 1, dacl_flags(sd), None, None, new, None))
         finally:
             K.LocalFree(new)
     finally:
@@ -189,8 +201,18 @@ def runtime_paths():
     # Preload exactly the modules used by probe.py, including Windows codec imports.
     import ctypes.wintypes, socket, pathlib, subprocess, traceback, encodings.gbk, encodings.utf_8, encodings.ascii
     runtime = PYTHON.parent
-    files = {PYTHON, runtime / f'python{sys.version_info.major}{sys.version_info.minor}.dll', runtime / 'python3.dll',
-             runtime / 'vcruntime140.dll', runtime / 'vcruntime140_1.dll', runtime / 'DLLs' / 'libffi-8.dll'}
+    # The embeddable release ships its stdlib in a ZIP and libffi beside
+    # python.exe. Grant the exact files needed before the first probe only.
+    py = f'python{sys.version_info.major}{sys.version_info.minor}'
+    extra = (py + '.dll', 'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
+             'DLLs/libffi-8.dll', 'libffi-8.dll', py + '.zip', py + '._pth', 'python._pth')
+    files = {PYTHON}
+    for name in extra:
+        candidate = runtime / name
+        if candidate.is_file():
+            if candidate.is_symlink() or not candidate.resolve().is_relative_to(runtime):
+                raise RuntimeError('Linked Python runtime dependency: ' + name)
+            files.add(candidate)
     for module in list(sys.modules.values()):
         name = getattr(module, '__file__', None)
         if name:

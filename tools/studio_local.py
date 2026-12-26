@@ -1,10 +1,16 @@
-"""A local-process launcher over existing Director/Reviewer/Workflow CLIs.
+﻿"""A local-process launcher over existing Director/Reviewer/Workflow CLIs.
 
 No Agent/model client, media engine, state machine or cloud fallback lives here.
 """
 from __future__ import annotations
 import argparse, hashlib, json, os, runpy, subprocess, sys
 from pathlib import Path
+
+# The Windows embeddable interpreter deliberately excludes the script directory.
+# Add only the adjacent tools, never the working directory or global packages.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from studio_profiles import home as profile_home
 from studio_environment import absolute_path, read_config, resolve_config_path, runtime_layout, work_root_for
 
@@ -59,7 +65,11 @@ def validate_draft_target(raw_output, raw_media):
     return media
 
 
+_launch_attempted = False
+
+
 def main():
+    global _launch_attempted
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', help='Exact environment.json; otherwise use the same configuration as doctor')
     p.add_argument('--code-root')
@@ -261,10 +271,21 @@ def main():
     if a.component not in {'media-demo','interview-draft','preview-review'}:
         return subprocess.call(command)
     # Keep the launch receipt intact and surface the worker's own outcome.
+    _launch_attempted = True
     run = subprocess.run(command, stdout=subprocess.PIPE, text=True, encoding='utf-8', errors='replace')
     try:
         receipt = json.loads(run.stdout)
         ok = run.returncode == 0 and receipt.get('status') == 'PASS' and receipt.get('acl_cleanup') == 'REVOKED'
+        if not ok and not receipt.get('stderr_path'):
+            # A failed zero-media preflight has no worker stderr file.
+            # Preserve the real error and ACL cleanup result in the receipt.
+            receipt['status'] = 'FAIL'
+            preflight = receipt.get('preflight')
+            reason = preflight.get('stderr') if isinstance(preflight, dict) else None
+            receipt['worker_error'] = str(reason or receipt.get('error') or
+                                          'Sandbox preflight failed before worker launch')[-1000:]
+            print(json.dumps(receipt, ensure_ascii=False, indent=2))
+            return run.returncode or 2
         log = Path(receipt['stdout_path' if ok else 'stderr_path']).resolve()
         if log.parent != launcher.parent.resolve() or not log.name.startswith('run-') or log.stat().st_size > 2000000:
             raise ValueError('Unexpected sandbox result location')
@@ -290,5 +311,9 @@ if __name__=='__main__':
     if hasattr(sys.stderr,'reconfigure'): sys.stderr.reconfigure(encoding='utf-8')
     try: raise SystemExit(main())
     except (OSError,ValueError) as e:
+        if not _launch_attempted:
+            # A distinct, path-free preflight refusal. Once the launcher is
+            # attempted, only its cleanup receipt may attest to the ACL state.
+            print(json.dumps({'status':'PREFLIGHT_BLOCKED','acl_cleanup':'NO_GRANTS'}))
         print(json.dumps({'status':'BLOCKED','reason':str(e)},ensure_ascii=False),file=sys.stderr)
         raise SystemExit(5 if isinstance(e,PermissionError) else 2)

@@ -1,4 +1,4 @@
-"""A self-contained, read-only comparison of transcript-based edit proposals."""
+﻿"""A self-contained, read-only comparison of transcript-based edit proposals."""
 from html import escape
 from fractions import Fraction
 
@@ -16,10 +16,90 @@ def stamp(value):
     return f"{ms // 60000:02d}:{ms % 60000 / 1000:06.3f}"
 
 
+def clock(value):
+    text = stamp(value)
+    return text[:-4] if text.endswith(".000") else text
+
+
+def cut_map(opt, audit):
+    keeps = opt["keeps"]
+    cuts, spans = [], []
+    offset = Fraction(0)
+    for i, keep in enumerate(keeps):
+        start, end = (Fraction(str(keep[k])) for k in ("in_sec", "out_sec"))
+        if i:
+            prior = keeps[i-1]
+            stop = Fraction(str(prior["out_sec"]))
+            if stop != start:
+                direction = "回到前文" if start < stop else "跳过一段"
+                cuts.append(f"""<details class="cut">
+                <summary><b>{clock(offset)}</b> {direction}
+                <span>原片　{clock(stop)} → {clock(start)}</span></summary>
+                <div class="pair"><section><small>剪口前 · 原片 {clock(stop)}</small>
+                <p>{e(prior.get("ending_excerpt") or prior["semantic_basis"])}</p></section>
+                <section><small>剪口后 · 原片 {clock(start)}</small>
+                <p>{e(keep["semantic_basis"].split(" · ", 1)[-1])}</p></section></div>
+                <small>对照原片复听两侧，特别注意语气、停顿和问答关系。</small></details>""")
+        tip = e(f'{i+1} · 原片 {clock(start)} 到 {clock(end)}')
+        spans.append(f'<span title="{tip}" style="flex-grow:{max(float(end-start), .01):.4g}">'
+                     f'{str(i+1).zfill(2) if len(keeps) <= 14 else ""}</span>')
+        offset += end - start
+    checks = "".join(f'<li><time>原片 {stamp(item["source_range_sec"][0])} – '
+                     f'{stamp(item["source_range_sec"][1])}</time>{e(item["reason"])}</li>'
+                     for item in audit.get("relisten_ranges", []))
+    return f"""<div class="map">
+    <div class="spread"><b>原片选段 · {len(keeps)} 段</b><small>保留时长　{clock(offset)}</small></div>
+    <div class="strip" aria-hidden="true">{''.join(spans)}</div>
+    <div class="spread"><b>跳剪位置</b><small>点击展开前后两句 · 左侧为累计选段时间</small></div>
+    {''.join(cuts) or '<p>这些原片选段连续相接。</p>'}
+    <details><summary>复听清单 · {len(audit.get("relisten_ranges", []))} 处</summary>
+    <ol>{checks or '<li>没有标出特定位置，仍需完整复听。</li>'}</ol></details>
+    </div>"""
+
+
+STYLE = """
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:#102f30;font:16px/1.5 "Microsoft YaHei UI",system-ui,sans-serif;
+overflow-wrap:anywhere;font-variant-numeric:tabular-nums}header{background:#103434;color:#f5f4e8}
+header>div,main{max-width:1176px;margin:auto;padding:0 clamp(18px,4vw,52px)}
+header>div,.spread{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header>div{height:66px}header b{font:700 21px Arial;letter-spacing:.3px}header span{color:#cceceb;font-size:14px}
+header i{display:inline-block;border-left:10px solid #d4f876;border-top:7px solid transparent;border-bottom:7px solid transparent;
+margin-right:10px}main{padding-top:32px;padding-bottom:70px}h1{font-size:clamp(26px,3.7vw,42px);margin:0;letter-spacing:-.025em}
+small,time{display:block;color:#46645b;font-size:14px}main>.spread{margin-bottom:22px}
+.tabs,.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+label,article{border:1px solid #cbd7cd;background:#fffefa;border-radius:13px}
+label{cursor:pointer;padding:20px 23px;position:relative}label:hover{border-color:#007269}
+label strong{font-size:18px}.badge{border:1px solid #c6d7cc;width:36px;line-height:34px;text-align:center;
+font-family:Arial;font-size:22px;font-weight:700;display:inline-block;margin-right:12px;border-radius:9px}
+label p{font-size:clamp(18px,2vw,23px);line-height:1.55;font-weight:550;letter-spacing:.01em;margin:13px 0 11px}
+.len{font-size:18px;font-weight:650}input[type=radio]{position:absolute;opacity:0;height:1px;width:1px}
+#optA:checked~.tabs label[for=optA],#optB:checked~.tabs label[for=optB]{background:#104d49;color:white;border-color:#104d49}
+#optA:checked~.tabs label[for=optA] small,#optB:checked~.tabs label[for=optB] small{color:#ccdfd6}
+#optA:checked~.tabs label[for=optA] .badge,#optB:checked~.tabs label[for=optB] .badge{background:#d4f876;color:#183a32;border-color:#d4f876}
+#optA:focus-visible~.tabs label[for=optA],#optB:focus-visible~.tabs label[for=optB],summary:focus-visible{outline:3px solid #d76d25;outline-offset:3px}
+article{display:none;margin:16px 0 20px;padding:23px 25px}
+#optA:checked~#panelA,#optB:checked~#panelB{display:block}
+.strip{display:flex;gap:3px;overflow:hidden;border-radius:6px;height:36px;margin:13px 0 22px;background:#f6f7f0}
+.strip span{background:#d4eddd;color:#174b43;font:600 14px/36px Arial;text-align:center;min-width:0;flex-basis:0;overflow:hidden}
+.strip span:nth-child(3n+1){background:#a2d3c1}.strip span:first-child{background:#216e61;color:#fff}
+.map b{font-size:17px}.map .spread+details{margin-top:12px}
+details{border-top:1px solid #d4ded6;padding:13px 0}summary{cursor:pointer;font-weight:600;color:#125e50}
+details[open]>summary{margin-bottom:12px}.cut summary{font-weight:500}.cut b{font:600 17px Consolas,monospace;margin:0 16px 0 4px}
+.cut summary span{float:right;color:#6a532c;font-size:16px}.pair{gap:5px;margin-bottom:8px}
+.pair section{background:#f1f4eb;padding:16px 20px;border-radius:7px}.pair section+section{background:#e0eee7}
+.pair p{margin:5px 0;font-size:19px;line-height:1.55}dt,time{font-weight:650}dd{margin:3px 0 16px}
+li{margin:0 0 1.1em}ol,ul{padding-left:1.25em}li p{margin:.3em 0}aside{font-size:15px;color:#476159}
+h2{font-size:19px}code{color:#805622}p{max-width:75ch}
+@media(max-width:660px){.tabs,.pair{grid-template-columns:1fr;gap:10px}label,article{padding:16px}.cut summary span{float:none;display:block;margin-left:17px}header>div{height:auto;padding-block:14px}.strip{gap:1px}main{padding-top:20px}}
+@media print{article{display:block}details>*{display:block}label{color:#123!important;background:none!important}header{color:#113;background:none}}
+"""
+
+
 def render_options(brief, title):
     opts = brief["structural_options"]
     comp = opts["option_comparison"]
-    cards = []
+    cards, tabs = [], []
+    selected_letter = "A"
     for label, opt in zip(("A", "B"), opts["options"]):
         oid = opt["option_id"]
         audit = opts["coherence_audits"][oid]
@@ -53,8 +133,17 @@ def render_options(brief, title):
             timing = f' · 原片 {stamp(fix["start"])} – {stamp(fix["end"])}' if fix else ""
             risks.append(f'<li><b>{e(d["at_keep_id"])}{timing}</b> {e(d["detail"])} '
                          f'{e(d["why_restore"])}</li>')
+        if selected:
+            selected_letter = label
+        tabs.append(f"""<label for="opt{label}"><div class="spread"><strong>
+        <span class="badge">{label}</span>{'顺着时间讲' if label == 'A' else '换个开场'}</strong>
+        <span class="len">{fit["actual_sec"]:g} 秒</span></div>
+        <p>{e(opt["opening_hook"])}</p><small>开场取自 {clock(opt["keeps"][0]["in_sec"])}　
+        ·　{len(opt["keeps"])} 段　·　复听 {len(audit.get("relisten_ranges", []))} 处</small></label>""")
         cards.append(f"""
-        <article>
+        <article id="panel{label}">
+          {cut_map(opt, audit)}
+          <details><summary>叙事思路与时长</summary>
           <small>{label} 版{selected}</small><h2>{e(opt["title"])}</h2>
           <strong>{span}</strong>
           <p>{e(opt["narrative_thesis"])}</p>{anchors}
@@ -62,27 +151,21 @@ def render_options(brief, title):
           <dt>结尾</dt><dd>{e(comp["ending_diff"][oid])}</dd>
           <dt>对白覆盖 / 受访者本人 / 说话人未知</dt>
           <dd>{pct(comp['original_audio_ratio'][oid])} / {pct(comp['interviewee_voice_ratio'][oid])} /
-              {pct(comp['unknown_speaker_ratio'][oid])}</dd></dl>
+              {pct(comp['unknown_speaker_ratio'][oid])}</dd></dl></details>
           <details><summary>连贯性检查 · {audit['fail_count']} 项错误，{audit['warn_count']} 项提醒</summary>
           <ul>{''.join(risks) or '<li>未检出文本风险，仍需复听。</li>'}</ul></details>
-          <details open><summary>原片选段和剪口理由 · {len(opt['keeps'])} 段</summary>
+          <details><summary>原片选段和剪口理由 · {len(opt['keeps'])} 段</summary>
           <ol>{decisions}</ol></details>
         </article>""")
     return f"""<!doctype html><html lang="zh-Hans"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
     <title>{e(title)} · 访谈结构对比</title>
-    <style>
-    *{{box-sizing:border-box}}body{{background:#f3f2ed;color:#1e2c2a;max-width:1180px;
-      margin:auto;padding:4vw;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;overflow-wrap:anywhere}}
-    main{{display:grid;gap:18px;grid-template-columns:1fr 1fr}}
-    article{{background:white;border:1px solid #d2dcd6;border-radius:14px;padding:clamp(16px,2vw,30px);min-width:0}}
-    h1,h2{{line-height:1.35;margin:.45em 0}}time,small{{display:block;color:#425f56;font-size:.9rem}}
-    dt,time,summary{{font-weight:600;color:#075b53}}dd{{margin:0 0 1em}}
-    details{{border-top:1px solid #dae3de;padding:1em 0}}summary{{cursor:pointer}}
-    li{{margin-bottom:1.35em}}ol,ul{{padding-left:1.25em}}li p{{margin:.35em 0}}
-    @media(max-width:760px){{main{{grid-template-columns:1fr}}}}
-    </style><body><header><small>DIRECTOR　/　访谈选段　·　仅文字分析</small>
-    <h1>{e(title)}</h1><p>{e(opts["recommendation_reason"])}</p>
-    <p>{e(comp["ratio_basis"])} 选段使用原片时间。请复听衔接，核对人物身份和原意。</p></header>
-    <main>{''.join(cards)}</main></body></html>"""
+    <style>{STYLE}</style><body><header><div><b><i></i>Director</b><span>访谈工作室　/　文字方案</span></div></header>
+    <main><div class="spread"><h1>两种剪法</h1><small>{e(title)} · 选择开场，查看剪口</small></div>
+    <input type="radio" id="optA" name="pick" aria-label="查看 A 版" {"checked" if selected_letter == 'A' else ""}>
+    <input type="radio" id="optB" name="pick" aria-label="查看 B 版" {"checked" if selected_letter == 'B' else ""}>
+    <div class="tabs">{''.join(tabs)}</div>{''.join(cards)}
+    <aside><b>仅供比较</b>　切换卡片不会改动原先选择的 {selected_letter} 版。请回到工作室选择试剪方案。
+    <p>{e(opts["recommendation_reason"])}</p>
+    <p>{e(comp["ratio_basis"])} 请复听衔接，核对人物身份和原意。</p></aside></main></body></html>"""
