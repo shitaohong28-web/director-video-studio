@@ -17,6 +17,10 @@ VERSION = "t05-program-aac-2"
 LEGACY_VERSION = "t05-source-cut-aac-1"
 LEGACY_SOURCE_CUT_CODE = "f8eb56d3ec464481b293dc87fea4ed0a598e38da8824cc58e315c6a4f3135e3e"
 NATIVE_MIX_CODE = "008eccbbd0116c04b188a258491879b78dafd761d27951f452beb6fe6df53c33"
+# This producer used identical primary PCM/AAC and single-pass recipes.
+# Only a fully closed, byte-verified slot may be read under its identity.
+PRIOR_ENCODER = "fb198b8d090b3cb1b7b90f27545c460063bfd09fa6aabf29a38f9d686f822105"
+PRIOR_RETRY = "7aad074a474bb7bbad7c5cee875d0ea57d668b0b89fc326d5b1c87d76f8b582c"
 
 
 def _error(detail):
@@ -368,6 +372,10 @@ def _legacy_cut(binding):
     return old
 
 
+def _prior_encoder(binding, code):
+    return {**binding, "tools": {**binding["tools"], "contract_code": code}}
+
+
 def _resolve_slot(project, binding, output, global_audio):
     def default(recipe):
         key = cache.digest_json(recipe)
@@ -379,6 +387,8 @@ def _resolve_slot(project, binding, output, global_audio):
     if binding.get("mixing") in ("none", "timed-linear-v1") and not any(
             "conversion" in row for row in binding["overlays"]):
         recipes.insert(0, {**binding, "tools": {**binding["tools"], "contract_code": NATIVE_MIX_CODE}})
+    if binding.get("version") == VERSION:
+        recipes[:0] = [_prior_encoder(binding, code) for code in (PRIOR_RETRY, PRIOR_ENCODER)]
     for legacy in recipes:
         if not legacy:
             continue
@@ -399,6 +409,12 @@ def _source_unchanged(source, binding):
             and binding.get("mixing") in ("none", "timed-linear-v1")
             and not any("conversion" in row for row in binding["overlays"])):
         tools["contract_code"] = NATIVE_MIX_CODE
+    previous = binding["tools"].get("contract_code")
+    if previous in (PRIOR_ENCODER, PRIOR_RETRY):
+        from dialogue_master import GAIN, LIMITED, CORRECTED
+        if (binding.get("version") in (VERSION, GAIN, LIMITED)
+                or binding.get("version") == CORRECTED and previous == PRIOR_RETRY):
+            tools["contract_code"] = previous
     if cache.digest_file(source) != binding["source_sha256"] or tools != binding["tools"]:
         raise _error("source bytes or measuring tools changed during certification")
     if "embedded_audio" in binding:
@@ -560,7 +576,7 @@ def _produce(project, source, binding, output, publication, global_audio, timeou
                 or publication_inputs(project) != publication):
             raise _error("AAC or receipt changed during cache verification")
         return output, record, True
-    if binding["version"] == LEGACY_VERSION or binding["tools"]["contract_code"] == NATIVE_MIX_CODE:
+    if binding["version"] == LEGACY_VERSION or binding["tools"]["contract_code"] in (NATIVE_MIX_CODE, PRIOR_ENCODER, PRIOR_RETRY):
         raise _error("cannot resume production under an earlier encoder identity")
     if transaction is None:
         transaction = {"version": VERSION, "attempt": uuid.uuid4().hex, "binding": binding}
@@ -647,6 +663,43 @@ def clone_inputs(project, plan):
     return tuple((item, cache.mux_file_hash(item)) for item in (output, sidecar, pcm))
 
 
+def _verify_retry_snapshot(project, binding):
+    """Recheck the first measured encode without decoding it a second time."""
+    from dialogue_master import LIMITED, CORRECTED, verifies_limiter
+    if binding.get("version") != CORRECTED:
+        if "retry_probe" in binding or "post_gain_db" in binding:
+            raise _error("unexpected retry evidence on the primary audio")
+        return
+    program = binding["program"]
+    n = program["end_sample"] - program["start_sample"]
+    if not verifies_limiter(binding, n):
+        raise _error("invalid dialogue correction")
+    probe = binding["retry_probe"]
+    first, doc = _slot(project, f"cache/audio/MASTER-{probe['binding_sha256']}.m4a")
+    raw = doc.read_bytes()
+    txn = json.loads(raw)
+    prior = txn["binding"]
+    record = txn["receipt"]
+    if (prior.get("version") != LIMITED or not verifies_limiter(prior,n)
+            or any(prior.get(k) != binding.get(k) for k in ("program", "parent", "source_sha256", "measured"))
+            or cache.digest_json(prior) != probe["binding_sha256"]
+            or cache.digest_json(record) != probe["receipt_sha256"]
+            or record.get("binding_sha256") != probe["binding_sha256"]
+            or record.get("status") != "PASS" or record.get("attempt") != txn.get("attempt")):
+        raise _error("retry parent or measurement changed")
+    # Reuse the transaction format guard before deriving any file names.
+    stamp, verified = _transaction(doc, prior)
+    if verified != txn or stamp != hashlib.sha256(raw).hexdigest():
+        raise _error("retry transaction changed")
+    pcm, _ = _paths(first, txn["attempt"])
+    cache.require_cache_targets(project, [pcm], writable=False)
+    _require_execution(first, prior, txn)
+    if (not probe["aac_sha256"] == record.get("aac_sha256") == txn.get("aac_sha256") == cache.mux_file_hash(first)
+            or not record.get("pcm_sha256") or not record["pcm_sha256"] == txn.get("pcm_sha256") == cache.mux_file_hash(pcm)
+            or cache.mux_file_hash(doc) != stamp):
+        raise _error("first dialogue encode or PCM changed during normalization")
+
+
 def mux_input_snapshot(project, audio, record):
     sidecar = receipt_path(audio)
     stamp = cache.mux_file_hash(sidecar)
@@ -665,6 +718,7 @@ def mux_input_snapshot(project, audio, record):
             raise _error("invalid or changed normalization parent")
         mux_input_snapshot(project, source, parent_record)
     _source_unchanged(source, txn["binding"])
+    _verify_retry_snapshot(project, txn["binding"])
     if (txn.get("receipt") != record or cache.mux_file_hash(sidecar) != stamp
             or cache.digest_json(txn["binding"]) != record["binding_sha256"]
             or cache.mux_file_hash(audio) != record["aac_sha256"]
@@ -709,6 +763,60 @@ def _normalized_binding(project, parent, record, measured, *, dialogue=False):
             "aac_codec": "aac", "aac_bitrate": "256k", "pcm_codec": "pcm_f32le"}
 
 
+def _master_slot(project, binding):
+    from dialogue_master import GAIN, LIMITED, CORRECTED
+    def paths(b):
+        return _slot(project, f"cache/audio/MASTER-{cache.digest_json(b)}.m4a")
+    audio, doc = paths(binding)
+    if not audio.exists() and not doc.exists():
+        versions = (PRIOR_RETRY,) if binding["version"] == CORRECTED else (PRIOR_RETRY, PRIOR_ENCODER)
+        for version in versions if binding["version"] in (GAIN, LIMITED, CORRECTED) else ():
+            old = _prior_encoder(binding, version)
+            previous, sidecar = paths(old)
+            if previous.is_file() and sidecar.is_file():
+                # _transaction and _committed still verify all commands, hashes and sample counts.
+                return previous, sidecar, old
+    return audio, doc, binding
+
+
+def _master_attempt(project, parent, binding, publication, create, timeout):
+    output, sidecar, binding = _master_slot(project, binding)
+    if create:
+        output, record, _ = _produce(project, parent, binding, output, publication, False, timeout)
+    else:
+        _, txn = _transaction(sidecar, binding)
+        record = _committed(project, output, binding, txn, timeout=timeout)
+    measure = _loudness(output, binding["tools"], timeout)
+    mux_input_snapshot(project, output, record)
+    return output, record, binding, measure
+
+
+def _level_ok(reading):
+    return -16 <= reading["input_i"] <= -12 and reading["input_tp"] <= -1
+
+
+def _normalized_result(project, parent, binding, publication, create, timeout):
+    from dialogue_master import LIMITED, correction
+    output, record, binding, final = _master_attempt(project, parent, binding, publication, create, timeout)
+    if _level_ok(final):
+        return output, record, binding, final
+    # The first AAC is evidence only. Re-run from the exact parent, never from
+    # the failed encode. The second recipe is a different, immutable slot.
+    if binding["version"] == LIMITED:
+        probe = dict(input_i=final["input_i"], input_tp=final["input_tp"],
+                     binding_sha256=cache.digest_json(binding), aac_sha256=record["aac_sha256"],
+                     receipt_sha256=cache.digest_json(record))
+        try:
+            adjusted = correction(binding, binding["program"]["end_sample"] - binding["program"]["start_sample"], probe)
+        except ValueError as exc:
+            raise _error(f"actual AAC outside delivery limits {final['input_i']} LUFS, {final['input_tp']} dBTP. {exc}") from exc
+        adjusted["tools"] = _tool_key()
+        output, record, binding, final = _master_attempt(project, parent, adjusted, publication, create, timeout)
+        if _level_ok(final):
+            return output, record, binding, final
+    raise _error(f"actual AAC loudness or true peak exceeds delivery limits: {final['input_i']} LUFS, {final['input_tp']} dBTP")
+
+
 @cache.heavy_operation
 def normalized_audio(project, plan, *, create=False, timeout=None):
     """Resolve only the exact derivative of the *current* certified input."""
@@ -722,20 +830,13 @@ def normalized_audio(project, plan, *, create=False, timeout=None):
     measured = _loudness(parent, _tool_key(), timeout)
     binding = _normalized_binding(project, parent, parent_record, measured,
                                   dialogue=plan.get("workflow", {}).get("content_profile") == "interview")
-    output, sidecar = _slot(project, f"cache/audio/MASTER-{cache.digest_json(binding)}.m4a")
-    if create:
-        output, record, _ = _produce(project, parent, binding, output, publication, False, timeout)
-    else:
-        _, txn = _transaction(sidecar, binding)
-        record = _committed(project, output, binding, txn, timeout=timeout)
-    final = _loudness(output, binding["tools"], timeout)
-    if not (-16 <= final["input_i"] <= -12 and final["input_tp"] <= -1):
-        raise _error("actual AAC loudness or true peak exceeds delivery limits")
-    mux_input_snapshot(project, output, record)
+    output, record, binding, final = _normalized_result(project, parent, binding, publication, create, timeout)
     if stamp != mux_input_snapshot(project, parent, parent_record) or publication_inputs(project) != publication:
         raise _error("parent or Plan changed while normalizing")
-    from dialogue_master import LIMITED
-    detail = {"processing": LIMITED, "filter": binding["filter"]} if binding["version"] == LIMITED else {}
+    from dialogue_master import LIMITED, CORRECTED
+    detail = {"processing": binding["version"], "filter": binding["filter"]} if binding["version"] in (LIMITED, CORRECTED) else {}
+    if binding["version"] == CORRECTED:
+        detail.update(post_gain_db=binding["post_gain_db"], retry_probe=binding["retry_probe"])
     return output, record, {**detail, "normalization_contract": 3, "input": measured, "output": final,
                             "gain_db": binding["gain_db"], "parent": binding["parent"],
                             "derivative_receipt_sha256": cache.digest_json(record),

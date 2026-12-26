@@ -372,6 +372,196 @@ def validate_human_approval_text(approval, user_text):
         raise vd.DirectorError('Human message must explicitly confirm full viewing and FINAL approval of '+token)
 
 
+HUMAN_ROUTES = {"READY_FOR_HUMAN_REVIEW", "HUMAN_REVIEW_REQUIRED"}
+
+
+def _review_metadata(d, state):
+    """Compare the Coordinator decision, owner and evidence references to this job."""
+    import workflow_orchestrator as flow
+    ind = d.m["independent_review"]
+    review = d.m["review"]
+    coord = state["coordination"]
+    route, technical = coord["delivery"], coord["technical"]
+    current = state["rounds"][-1]
+    job = d.job.resolve()
+    owner = current.get("director_job") or state.get("director_job")
+    media = job / "REVIEW_MASTER.mp4"
+    report = Path(current["report"])
+    dependencies = current["review_dependencies"]
+    artifacts = dependencies["artifacts"]
+    evidence = ind["execution_evidence"]
+    if (not owner or state.get("pilot") is not False or coord.get("pending")
+            or coord.get("independent_review") != evidence
+            or Path(owner).resolve() != job or Path(dependencies["job"]).resolve() != job
+            or Path(current["media"]).resolve() != media or (job/review["path"]).resolve() != media
+            or current["media_sha256"] != review["sha256"] or ind["media_sha256"] != review["sha256"]
+            or technical["media_sha256"] != review["sha256"]
+            or not (artifacts[vd.p0.PLAN_NAME] == ind["plan_sha256"] == vd.filehash(job / vd.p0.PLAN_NAME))
+            or not (artifacts["source_manifest.json"] == ind["source_manifest_sha256"] == vd.filehash(job / "source_manifest.json"))
+            or Path(ind["report"]).resolve() != report.resolve()
+            or report.resolve() != Path(ind["workflow"]).resolve() / f"round-{current['round']:02}" / "REVIEW_FINDINGS.json"
+            or not (vd.filehash(report) == ind["report_sha256"] == evidence["report_sha256"])
+            or evidence["status"] != "INDEPENDENT_REVIEW_COMPLETE"
+            or evidence["media_sha256"] != review["sha256"]
+            or not (current["status"] == ind["status"] == ind["reviewer_verdict"] == route["reviewer_verdict"])
+            or ind.get("independent_review_completed") is not True):
+        raise ValueError("stale review, owner or dependencies")
+    if (route.get("state") not in HUMAN_ROUTES or route.get("state") != ind.get("delivery_state")
+            or route.get("plan_available") is not True or technical.get("hard_blockers")
+            or (d.m.get("next_action") or {}).get("kind") in ("TECHNICAL_BLOCKED", "P0_CERTIFICATION_BLOCKED")):
+        raise ValueError("review has no current human route")
+    checks = technical["checks"]
+    silent = (d.m.get("studio_task") or {}).get("brief", {}).get("audio_policy") == "intentional_silence"
+    flow.require_candidate_qa_checks(checks, silent=silent)
+    if any(checks.get(k) != "PASS" for k in ("subtitle_bounds", "source_mapping")):
+        raise ValueError("incomplete subtitle or source placement checks")
+    return route
+
+
+class _TechnicalMismatch(ValueError):
+    pass
+
+
+def _verify_route(d, folder, state, route, reviewer, flow):
+    """Caller holds the reviewer lock. Verify the native seal and recompute the exact route."""
+    r = state["rounds"][-1]
+    review = d.m["review"]
+    verified = reviewer.independent_review_evidence(folder, with_snapshot=True)
+    snapshot = verified.get("snapshot", {})
+    report = snapshot.get("report") or {}
+    if (verified.get("status") != "INDEPENDENT_REVIEW_COMPLETE"
+            or verified.get("media_sha256") != review["sha256"]
+            or verified.get("report_sha256") != d.m["independent_review"]["report_sha256"]
+            or verified.get("phases") != d.m["independent_review"]["execution_evidence"].get("phases")
+            or snapshot.get("round") != r["round"] or snapshot.get("delivery") != route
+            or report.get("verdict") != r["status"] or report.get("media_sha256") != review["sha256"]):
+        raise ValueError("independent proof or sealed round mismatch")
+    try:
+        current = flow.technical_receipt(state, r["package"])
+        expected = flow.delivery_decision(state, report, current)
+        if current != state["coordination"]["technical"] or dict(expected, plan_available=True) != route:
+            raise ValueError("technical review changed after dispatch")
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+        raise _TechnicalMismatch(str(exc)) from exc
+
+
+def review_status(d):
+    """Read-only UI summary. Only the live proof check below can authorize a transition."""
+    ind = d.m.get("independent_review") or {}
+    if ind.get("delivery_state") == "TECHNICAL_BLOCKED":
+        return "TECHNICAL_BLOCKED"
+    if not ind.get("workflow") or not ind.get("independent_review_completed"):
+        return "INDEPENDENT_REVIEW_PENDING"
+    try:
+        import workflow_orchestrator as flow
+        folder = Path(ind["workflow"]).resolve()
+        reviewer = flow.reviewer_module()
+        with reviewer.lock(folder, create=False):
+            state = vd.read(folder / "workflow.json")
+            route = _review_metadata(d, state)
+            _verify_route(d, folder, state, route, reviewer, flow)
+            return route["state"]
+    except _TechnicalMismatch:
+        return "TECHNICAL_BLOCKED"
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, RuntimeError):
+        return "REVIEW_UNVERIFIED"
+
+
+def candidate_qa(d, plan_hash, review, state, delta, auto):
+    """Shared technical status for the report, workbench, preflight and G6."""
+    import workflow_orchestrator as flow
+    dirty = state.get("dirty_scopes") if isinstance(state, dict) else None
+    blockers, failures = [], {}
+    if review or auto:
+        from studio_preview_evidence import check_material_if_present
+        try:
+            check_material_if_present(d, vd.read(d.job / vd.p0.PLAN_NAME))
+        except (TypeError, ValueError, AttributeError, KeyError, OSError, RuntimeError):
+            blockers.append("MATERIAL_REVIEW_MISMATCH")
+    if dirty != []:
+        blockers.append("DIRTY_OR_MISSING_STATE")
+    if isinstance(delta, dict):
+        try:
+            if (review or auto) and (delta.get("mode") not in vd.p0.VALID_QA_MODES
+                                    or not isinstance(delta.get("checks"), dict) or not delta["checks"]):
+                blockers.append("DELTA_QA_INVALID")
+            if delta.get("plan_hash") != plan_hash:
+                blockers.append("QA_PLAN_MISMATCH")
+            _, reasons = vd.p0.scoped_stop_decision(d.job, state or {}, delta)
+            blockers.extend(reasons)
+        except (TypeError, ValueError, AttributeError, KeyError, OSError, RuntimeError):
+            blockers.append("DELTA_QA_INVALID")
+    elif delta is not None or (d.job / vd.p0.QA_NAME).exists():
+        blockers.append("DELTA_QA_INVALID")
+    elif review or auto:
+        blockers.append("SCOPE_QA_MISSING")
+    for row in (delta, auto):
+        if not isinstance(row, dict):
+            continue
+        try:
+            fields, _ = flow._check_fields(row["checks"])
+            for name, verdict in fields.items():
+                if verdict not in ("PASS", "NOT_REQUIRED"):
+                    if verdict == "FAIL" or name not in failures:
+                        failures[name] = verdict
+        except (KeyError, ValueError, TypeError):
+            blockers.append("INVALID_QA_CHECKS")
+    if not isinstance(auto, dict):
+        if review or auto is not None or (d.job/"qa/automated.json").exists():
+            blockers.append("COMPLETE_QA_MISSING")
+    else:
+        try:
+            path = d.job / "qa/automated.json"
+            stage = d.m["stages"]["qa"]
+            edition = {"review_sha256":review["sha256"], "plan_hash":plan_hash}
+            if (not plan_hash or review.get("plan_hash") != plan_hash
+                    or any(auto.get(k) != v or stage["input"].get(k) != v for k, v in edition.items())
+                    or stage.get("status") != "DONE" or stage.get("result") != auto
+                    or [v for k,v in stage["output_hashes"].items() if Path(k) == path] != [vd.filehash(path)]
+                    or not flow._complete_qa(d.job, auto, auto["checks"])):
+                raise ValueError("stale or incomplete QA")
+            # Legacy frame rows may still be read, but cannot authorize a new delivery.
+            if not isinstance(auto["frames"], list) or any(not isinstance(row, dict)
+                    or not row.get("sha256") or not row.get("path") for row in auto["frames"]):
+                raise ValueError("unbound QA frame")
+            flow.verify_qa_frame_bindings(d.job, auto)
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
+            blockers.append("CANDIDATE_QA_UNVERIFIED")
+    if ((d.m.get("independent_review") or {}).get("delivery_state") == "TECHNICAL_BLOCKED"
+            or (d.m.get("next_action") or {}).get("kind") in ("TECHNICAL_BLOCKED", "P0_CERTIFICATION_BLOCKED")):
+        blockers.append("TECHNICAL_BLOCKED")
+    status = "FAIL_OR_PENDING" if (failures or blockers) else ("PASS" if auto else "NOT_RUN")
+    return {"status":status, "dirty_scopes":dirty or [], "failed_or_pending":failures,
+            "blockers":list(dict.fromkeys(blockers))}
+
+
+def require_review_gate(d, approval, *, frozen=False):
+    """Require current G5 completion AND current technical eligibility for this job and Plan."""
+    import workflow_orchestrator as flow
+    reviewer = flow.reviewer_module()
+    try:
+        folder = Path(d.m["independent_review"]["workflow"]).resolve()
+        with reviewer.lock(folder, create=False):
+            state = vd.read(folder / "workflow.json")
+            route = _review_metadata(d, state)
+            review = d.m["review"]
+            plan_hash = vd.digest(vd.read(d.job / vd.p0.PLAN_NAME))
+            if (approval["review_sha256"] != review["sha256"] or approval["plan_hash"] != plan_hash
+                    or plan_hash != review["plan_hash"] or d.is_local_test() or d.m.get("test_only")):
+                raise ValueError("candidate cannot use this approval")
+            _verify_route(d, folder, state, route, reviewer, flow)
+            # A frozen transaction has already bound the exact QA and revision hashes.
+            if not frozen:
+                delta = d.job / vd.p0.QA_NAME
+                audit = candidate_qa(d, plan_hash, review, vd.p0.load_state(d.job),
+                                     vd.read(delta) if delta.is_file() else None,
+                                     vd.read(d.job / "qa/automated.json"))
+                if audit["status"] != "PASS":
+                    raise ValueError("current technical QA is not complete")
+    except (ValueError, OSError, KeyError, IndexError, TypeError, AttributeError, RuntimeError) as exc:
+        raise vd.DirectorError("REVIEW_GATE: " + str(exc)) from exc
+
+
 def verify_final_authority(d, approval, *, frozen=False):
     """Verify current independent and human evidence for the bound candidate."""
     proof = d.m.get('independent_review', {})
@@ -381,11 +571,7 @@ def verify_final_authority(d, approval, *, frozen=False):
         d._frozen_receipt(approval)
     else:
         d.require_candidate_certification()
-    sys.path.insert(0, str(vd.WORKSPACE / 'modules/video-reviewer-agent'))
-    import reviewer
-    result = reviewer.independent_review_evidence(proof['workflow'])
-    if result['status'] != 'INDEPENDENT_REVIEW_COMPLETE' or result['media_sha256'] != approval['review_sha256']:
-        raise vd.DirectorError('Current independent review is incomplete or stale')
+    require_review_gate(d, approval, frozen=frozen)
     plan=vd.read(d.job/vd.p0.PLAN_NAME)
     if d.m.get('studio_task'):
         from studio_assets import validate_asset_plan
@@ -396,10 +582,19 @@ def verify_final_authority(d, approval, *, frozen=False):
                 or plan.get('source_hash') != source.get('sha256')
                 or source.get('rights',{}).get('editable') is not True):
             raise vd.DirectorError('Current source bytes / rights no longer match the approved Plan')
+    verify_human_event(d, approval)
+
+
+def verify_human_event(d, approval):
+    """Read the exact sealed message once. Do not infer approval from a summary flag."""
+    import hashlib
     event = approval.get('human_event')
-    if not event or vd.filehash(event['path']) != event['sha256']:
+    if not event or not event.get("path"):
         raise vd.DirectorError('Exact-version approval requires sealed native userMessage evidence')
-    record = vd.read(event['path'])
+    raw = Path(event['path']).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != event.get('sha256'):
+        raise vd.DirectorError('Exact-version approval requires sealed native userMessage evidence')
+    record = json.loads(raw)
     item = record.get('observed_item', {})
     runtime = d.m.get('studio_task', {}).get('director_runtime') or d.m.get('director_runtime') or {}
     if runtime.get('agent_id') != '/root' or not runtime.get('thread_id'):

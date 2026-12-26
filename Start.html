@@ -72,6 +72,7 @@ footer{margin-top:24px;font-size:13px}footer div{display:flex;gap:20px;flex-wrap
 <div id="fields" hidden>
 <label>目标秒数<input id="duration" type="number" min="1" step="1" value="210"></label>
 <label>选择方案<select id="option"><option value="A">A · 顺叙</option><option value="B">B · 重组</option></select></label>
+<label id="subtitle-options" hidden>画面字幕<select id="caption-mode"><option value="original">原文</option><option value="paired">中文在上，英文在下（自备译文）</option></select></label>
 <label>必留原声所在秒数（可选）<input id="marks" type="text" placeholder="例　43.2, 110, 176.5" autocomplete="off"></label>
 </div>
 <ol><li>在解压目录空白处右键，选择“在终端中打开”，使用 Windows PowerShell。</li><li id="step2"></li></ol>
@@ -89,7 +90,7 @@ let step = 0;
 const guide = [
  ["在 Windows 上运行工作室","先确认本机 Python 可用。工作台示例不需要 Git、账号或媒体工具。","复制下方命令并粘贴到终端。确认脚本所在目录和命令内容后运行。","看到 READY_OFFLINE_DEMO 后，按输出的 workbench_html 路径打开工作台。","如未安装 Python，请先读依赖说明。脚本不会替你安装软件。"],
  ["先在文字稿里找故事","可用 SRT、JSON 或 TXT。比较页会标出两版的开场、结尾、关键问答和需要复听的地方。","选择时长和方案。运行命令后按提示粘贴文字稿路径，输入人物和话题。","查看输出目录的 compare.html。缺少时间码时只做文本分析，素材太短时会说明原因。","必留秒数使用原片时钟，多个标记用逗号分开。首个标记优先用于 B 版开篇。"],
- ["制作原声素材预览","准备有权试剪的本地原片、同时间轴的字幕、独立版 ffmpeg.exe 与 ffprobe.exe。请使用普通 Windows 账号。","按提示填写路径。请如实填写本机试剪授权和字幕时间轴依据。按回车留空会停止。","在输出目录的 material-preview 中打开 review.html 即可按提示核听。也可在本机播放器中打开 preview.mp4 和同名 SRT。","原片需为从零开始的恒定帧率，工具需支持 H.264、AAC 和 mov_text。只生成预览，正式成片仍要单独审核。"]
+ ["制作原声素材预览","准备有权试剪的本地原片、同时间轴的字幕、独立版 ffmpeg.exe 与 ffprobe.exe。请使用普通 Windows 账号。","按提示填写路径。请如实填写本机试剪授权和字幕时间轴依据。按回车留空会停止。","在输出目录的 material-preview 中打开 review.html 即可按提示核听。也可以直接打开 preview.mp4，字幕已压入画面。","原片需为从零开始的恒定帧率，工具需支持 H.264、AAC 和 libass。只生成预览，正式成片仍要单独审核。"]
 ];
 const prefix = "powershell -NoProfile -ExecutionPolicy Bypass -File .\\";
 const safe = "if ($LASTEXITCODE -ne 0) { throw '请查看上一条命令的报错' }";
@@ -98,6 +99,9 @@ function render() {
  const [title,desc,second,outcome,hint]=guide[step];
  Object.entries({title,desc,step2:second,outcome,hint}).forEach(([k,v])=>el(k).textContent=v);
  el("fields").hidden=step===0;el("message").textContent="";
+ el("subtitle-options").hidden=step!==2;
+ const bilingual=step===2&&el("caption-mode").value==="paired";
+ if(bilingual) el("step2").textContent="使用 16:9 英文访谈。命令会生成本地翻译表。在表中填好每个 zh 字段，保存后回到终端按回车。";
  buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===step)));
  let lines=[];
  if (!step) lines=[prefix+"setup-windows.ps1 --launch-demo",safe,prefix+"start-studio.ps1 doctor"];
@@ -119,14 +123,20 @@ function render() {
  else lines.push(prefix+"setup-windows.ps1",safe);
  lines.push(ask("sub","访谈转录或字幕的完整路径"),ask("person","受访人物"),ask("topic","本期主题"),
  prefix+"start-studio.ps1 import-interview "+(preview?"--config $config --media $media ":"")+"--transcript $sub --out $out --subject $person --topic $topic --target-duration "+duration+" --option "+opt+marks.map(m=>" --anchor-second "+m).join(""),safe,'Write-Output $out');
- if(preview) lines.push("if (-not (Test-Path -LiteralPath (Join-Path $out 'edit_brief.json'))) { throw '请先检查时间码与文字稿' }",
- prefix+"start-studio.ps1 local --config $config --output-root $out --timeout 1800 --memory-mib 3072 --media $media interview-draft --rights-basis $rights --timebase-evidence $timing --preview",safe);
+ if(preview) {
+  const draft=prefix+"start-studio.ps1 local --config $config --output-root $out --timeout 1800 --memory-mib 3072 --media $media interview-draft --rights-basis $rights --timebase-evidence $timing";
+  lines.push("if (-not (Test-Path -LiteralPath (Join-Path $out 'edit_brief.json'))) { throw '请先检查时间码与文字稿' }");
+  if(bilingual) lines.push(draft+" --prepare-bilingual",safe,
+    "Write-Output (Join-Path $out 'bilingual.json')",
+    "[void](Read-Host '请打开上面列出的文件，仅填写每个 zh 字段，保存后按回车')");
+  lines.push(draft+(bilingual?" --bilingual":"")+" --preview",safe,"Write-Output (Join-Path $out 'material-preview\\preview.mp4')");
+ }
  }
  el("commands").textContent="& {\n"+lines.join("\n")+"\n}";
  el("copy").disabled=false;
 }
 buttons.forEach((b,i)=>b.addEventListener("click",()=>{step=i;render()}));
-["marks","duration","option"].forEach(k=>el(k).addEventListener("input",render));
+["marks","duration","option","caption-mode"].forEach(k=>el(k).addEventListener("input",render));
 el("copy").addEventListener("click",async()=>{
  try {await navigator.clipboard.writeText(el("commands").textContent);el("message").textContent="命令已复制。请在解压目录的 PowerShell 中运行。"}
  catch {const r=document.createRange();r.selectNodeContents(el("commands"));const s=window.getSelection();s.removeAllRanges();s.addRange(r);el("message").textContent="浏览器限制了剪贴板。命令已选中，按 Ctrl+C 复制。"}

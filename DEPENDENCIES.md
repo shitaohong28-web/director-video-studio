@@ -12,7 +12,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1 --launch
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 doctor
 ```
 
-`--dry-run` 只读。第二条命令初始化配置并输出离线工作台路径，第三条命令检查当前配置。命令里的 Bypass 只对该进程生效。若找不到解释器，可从 [Python 官方下载页](https://www.python.org/downloads/) 自行安装，或在当前终端把 `$env:VIDEO_DIRECTOR_PYTHON` 设为已有 python.exe 的绝对路径。脚本不会调用 py 启动器或应用商店占位符。使用自定义路径时请保持本终端的变量设置。
+`--dry-run` 只读。第二条命令初始化配置并输出离线工作台路径，第三条命令检查当前配置。命令里的 Bypass 只对该进程生效。若找不到解释器，可从 [Python 官方下载页](https://www.python.org/downloads/) 自行安装，或在当前终端把 `$env:VIDEO_DIRECTOR_PYTHON` 设为已有 python.exe 的绝对路径。PowerShell 入口先检查候选文件的路径和版本信息，跳过 py 启动器、应用商店占位符和 Python 安装管理器。若安装管理器也叫 python.exe，请改选具体版本目录里的解释器。使用自定义路径时请保持本终端的变量设置。
 
 ### 选中哪份配置
 
@@ -35,7 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 doctor
 
 ### 轻量预览
 
-只剪带时间码的原片时，准备两个来自可信来源、可独立运行的 Windows 程序。需要 H.264 的 libx264 编码器、AAC 和 mov_text。不要把快捷方式、链接、需要额外 DLL 且无法独立运行的程序当成独立版。使用新配置可以保留原来的文字环境。
+只剪带时间码的原片时，准备两个来自可信来源、可独立运行的 Windows 程序。需要 libx264、AAC 编码和 libass 的 `ass` 滤镜。Windows 上还要有与原文匹配的字体。可以在 FFmpeg 目录运行 `.\ffmpeg.exe -hide_banner -filters | Select-String " ass "` 确认字幕支持。不要把快捷方式、链接、需要额外 DLL 且无法独立运行的程序当成独立版。使用新配置可以保留原来的文字环境。
 
 ```powershell
 $base = Join-Path $env:USERPROFILE '.video-director'
@@ -61,6 +61,8 @@ $timing = Read-Host '字幕与原片时间一致的依据'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 import-interview --config $config --media $media --transcript $sub --out $out --subject $person --topic $topic --target-duration 210 --option B
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 local --config $config --output-root $out --timeout 1800 --memory-mib 3072 --media $media interview-draft --rights-basis $rights --timebase-evidence $timing --preview
 ```
+
+输出视频中的字幕直接压入画面，播放器不必支持额外字幕轨道。英文访谈需要原创中文译文时，用同一个 `$out`，将上面最后一条命令的 `--preview` 改成 `--prepare-bilingual`。用 UTF-8 编辑生成的 `bilingual.json`，仅填写各组的 `zh`，保留 `ids`、`original` 和摘要。保存后用同一命令配合 `--bilingual --preview` 生成上中文、下英文的 16:9 视频。每组中文最多两行，每行最多 23 个汉字。未填译文、改动原文、遗漏和重复编号都会被拦下。翻译表和剪辑计划均保留在本机。
 
 草稿指令可以省略 `--preview` 先做计划校验，也可在首次出稿前传 `--option A` 或 `--option B`。已有草稿只能按相同计划补做预览。更换输入、配置版本或已生成的计划时请用新目录。原片、字幕、授权文字及本地配置均不要提交到仓库。
 

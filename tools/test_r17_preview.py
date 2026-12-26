@@ -250,6 +250,7 @@ class PreviewTests(unittest.TestCase):
         plan = plan_for([(90, 115), (0, 25), (25, 50)], fps)
         plan.update(entities=[{"id":"x", "type":"SUBTITLE","start":0,"end":1,"text":"Example."}],
                     source=str(original), source_hash=media.sha(original),
+                    draft_provenance=dict(material_preview_only=True),
                     chunk_cache={"render_settings":{"fps_rational":"25"}})
         script = self.home/"imported_research.json"
         media.write(script, dict(meta=dict(imported_media=str(original), origin="local_user_import",
@@ -266,6 +267,12 @@ class PreviewTests(unittest.TestCase):
         windows = [dict(w, lag_ms=0, corr=.95) for w in preview.pcm_windows(runs, fps)]
         audio = sync.summarize_segment_sync_evidence(audio_check={"windows":windows})
         measured = dict(source_clock={"sha256":media.sha(original),"grid":grid},
+                        subtitle_mode="burned",
+                        caption_pixels=dict(status="PASS",version=1,media_sha256=media.sha(movie),
+                            plan_sha256=video_workflow.sha256_json(plan),fps="25",total_frames=count,
+                            samples=[dict(cue="x",frame=12,core=.96,stroke=.93,status="PASS")]),
+                        join_scan=dict(status="PASS", joins=[25], windows=[[0,50]], sampled_frames=50,
+                                       fps="25", frames=count, blocking=[], advisories=[]),
                         preview_clock={"sha256":media.sha(movie),"grid":grid,"frame_count":count},
                         frame_count=count,full_decode=True,audio=dict(audio,windows=windows),fps_rational="25",
                         picture=dict(status="PASS",total_frames=count,compared_primary_frames=count,fps="25"))
@@ -281,6 +288,11 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual([(p["start"],p["end"],p["source_range"]["in_sec"]) for p in projected],
                              [(0,1,3.6),(1,3,0)])
             self.assertNotIn("story", projection)
+            measured["join_scan"]["sampled_frames"] -= 1
+            media.write(report, doc)
+            with self.assertRaisesRegex(ValueError, "剪口"):
+                evidence.bound_inputs(original,movie)
+            measured["join_scan"]["sampled_frames"] += 1
             doc["runs"][0]["program_frame"] += 1
             media.write(report, doc)
             with self.assertRaises(ValueError):

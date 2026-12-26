@@ -1102,11 +1102,11 @@ def parse_ass_time(raw: str) -> float:
 
 
 def ass_time(value: float) -> str:
-    value = max(0.0, value)
-    hours = int(value // 3600)
-    minutes = int(value % 3600 // 60)
-    seconds = value % 60
-    return f"{hours}:{minutes:02d}:{seconds:05.2f}"
+    # Round once before carrying seconds into minutes and hours.
+    total = max(0, round(Fraction(str(value)) * 100))
+    minutes, cs = divmod(total, 6000)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{cs // 100:02d}.{cs % 100:02d}"
 
 
 def parse_ass(path: Path) -> dict[str, Any]:
@@ -1185,6 +1185,28 @@ Style: Default,Arial,30,&H00FFFFFF,&H000000FF,&HCC000000,&H70000000,-1,0,0,0,100
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
         document["styles"] = ["Style: Default,Arial,30,&H00FFFFFF,&H000000FF,&HCC000000,&H70000000,-1,0,0,0,100,100,0,0,1,2,0,2,30,30,24,1"]
+        # An audition uses short, explicitly wrapped captions. Preserve those
+        # lines and use a 5% text height on a 16:9 review instead of scaling
+        # the legacy 360-line template to 60 px on a 720-line picture.
+        settings = (plan.get("chunk_cache") or {}).get("render_settings") or {}
+        provenance = plan.get("draft_provenance") or {}
+        bilingual = plan.get("caption_layout") == "zh_above_en_v1"
+        if ((provenance.get("auditioned_material") is True or provenance.get("material_preview_only") is True or bilingual)
+                and settings.get("width") and settings.get("width") * 9 == settings.get("height", 0) * 16):
+            style = "Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H70000000,-1,0,0,0,100,100,0,0,1,2.2,0,2,72,72,46,1"
+            document["header"] = (document["header"].replace("PlayResX: 640", "PlayResX: 1280")
+                                  .replace("PlayResY: 360", "PlayResY: 720")
+                                  .replace(document["styles"][0], style))
+            document["styles"] = [style]
+            if bilingual:
+                zh = "Style: Chinese,Microsoft YaHei,44,&H00FFFFFF,&H000000FF,&H00000000,&H70000000,-1,0,0,0,100,100,0,0,1,2.6,0,2,48,48,109,1"
+                en = "Style: English,Microsoft YaHei,31,&H00F9F9F9,&H000000FF,&H00000000,&H70000000,0,0,0,0,100,100,0,0,1,2.2,0,2,48,48,38,1"
+                document["header"] = document["header"].replace(style,zh+"\n"+en)
+                document["styles"] = [zh,en]
+        elif provenance.get("material_preview_only") is True or provenance.get("auditioned_material") is True:
+            style = document["styles"][0].replace("&HCC000000","&H00000000")
+            document["header"] = document["header"].replace(document["styles"][0],style)
+            document["styles"] = [style]
     for entity in plan.get("entities", []):
         if entity.get("type") != "SUBTITLE" or not entity.get("text"):
             continue
@@ -1193,6 +1215,8 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
             continue
         text = str(entity["text"]).replace("\n", r"\N")
         fields = ["Dialogue: 0", ass_time(window[0]), ass_time(window[1]), str(entity.get("style", "Default")), "", "0", "0", "0", "", text]
+        if plan.get("caption_layout") == "zh_above_en_v1" and fields[3] == "Chinese":
+            fields[0] = "Dialogue: 1"
         document["events"].append({"start": window[0], "end": window[1], "fields": fields, "raw": ",".join(fields), "entity_id": entity.get("id")})
     return document
 
@@ -1943,9 +1967,14 @@ def localized_ass(ass: dict[str, Any], start: Any, end: Any, output: Path) -> bo
         if ev_s >= e_exact or ev_e <= s_exact:
             continue
         fields = list(event["fields"])
-        fields[1] = ass_time(float(max(ev_s, s_exact) - s_exact))
-        fields[2] = ass_time(float(min(ev_e, e_exact) - s_exact))
-        rows.append(",".join(fields))
+        if ev_e <= ev_s or ass_time(ev_s) == ass_time(ev_e):
+            raise ChunkCacheError("ASS 字幕本身不足一个可表示的时间间隔，请核对字幕起止点。")
+        fields[1] = ass_time(max(ev_s, s_exact) - s_exact)
+        fields[2] = ass_time(min(ev_e, e_exact) - s_exact)
+        # A boundary may leave a sub-centisecond overlap. Even a trailing
+        # zero-length packet can suppress the first valid cue in FFmpeg.
+        if fields[1] != fields[2]:
+            rows.append(",".join(fields))
     if not rows:
         return False
     output.write_text(ass["header"] + "\n".join(rows) + "\n", encoding="utf-8-sig")

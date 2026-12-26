@@ -583,6 +583,8 @@ def verify_job_editorial_pass(job, qa, *, registered=True):
                 and "auto_review" not in qa and "editorial_engine_sha256" not in qa):
             return
         verify_editorial_pass(qa)
+        from interview_signals import verify_burned_captions
+        verify_burned_captions(plan, qa)
         manifest = json.loads(require_local(job, "job_manifest.json").read_bytes())
         silent = (manifest.get("studio_task") or {}).get("brief", {}).get("audio_policy") == "intentional_silence"
         source_bytes = require_local(job, "source_manifest.json").read_bytes()

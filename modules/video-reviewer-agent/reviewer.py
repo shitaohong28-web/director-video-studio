@@ -923,7 +923,9 @@ def accept_revision(folder,job,diff,*,completion=None):
 @heavy_operation
 def enhance_package(package,out,runtime,perception_path=None,audio_records=None,dense_records=None,vlm_gate=None):
     from media_policy import require_isolated
+    from text_packet import local_audio_snapshot
     guard=require_isolated(); source=read(package); out=Path(out).resolve(); target=out/'package.json'
+    audio_records = audio_records or source.get('local_audio_records')
     if not vlm_gate and (Path(runtime)/'vlm-policy.json').is_file(): vlm_gate=Path(runtime)/'vlm-policy.json'
     if source.get('director_job') and out.is_relative_to(Path(source['director_job']).resolve()): raise ValueError('enhanced package must be separate from production')
     if target.exists():
@@ -931,8 +933,14 @@ def enhance_package(package,out,runtime,perception_path=None,audio_records=None,
         if old['identity']!=source['identity']: raise ValueError('existing local package identity mismatch')
         for name,value in [('local_audio_records',audio_records),('local_dense_records',dense_records),('local_vlm_gate',vlm_gate)]:
             if value and old.get(name)!=str(Path(value).resolve()): raise ValueError('sealed package enrichment changed; use a new output')
-        if all(Path(f).is_file() and sha(f)==h for f,h in old['artifact_hashes'].items()): return target
+        if old.get('local_audio_records'):
+            local_audio_snapshot(old, old['local_audio_records'], 'source_check')
+        if all(Path(f).is_file() and sha(f)==h for f,h in old['artifact_hashes'].items()
+               if f != old.get('local_audio_records')): return target
         raise ValueError('sealed enhanced evidence changed')
+    if audio_records:
+        _, audio_hash = local_audio_snapshot(source, audio_records, 'source_check', adding=True)
+        source['local_audio_records'] = str(Path(audio_records).resolve())
     out.mkdir(parents=True,exist_ok=True)
     if not perception_path:
         from perception import enhance
@@ -943,8 +951,10 @@ def enhance_package(package,out,runtime,perception_path=None,audio_records=None,
     source.update(base_evidence=str(Path(source.get('base_evidence',str(Path(package).parent))).resolve()),codex_text_only=True,local_perception=str(Path(perception_path).resolve()),privacy_policy={'mode':'LOCAL_MEDIA_ONLY','guard':guard,'codex_input':'selected text summaries and metadata only','new_cloud_inference':'DENIED'})
     source['visual_route']={'selected':'LIGHTWEIGHT_LOCAL','vlm_autouse':False,'reason':read(vlm_gate)['reason'] if vlm_gate else 'No verified local VLM acceptance gate; use existing local measurements and pending semantics'}
     source['artifact_hashes'].update(local['artifact_hashes']); source['artifact_hashes'][str(receipt.resolve())]=sha(receipt)
-    for name,value in [('local_audio_records',audio_records),('local_dense_records',dense_records),('local_vlm_gate',vlm_gate)]:
+    for name,value in [('local_dense_records',dense_records),('local_vlm_gate',vlm_gate)]:
         if value: source[name]=str(Path(value).resolve()); source['artifact_hashes'][source[name]]=sha(value)
+    if audio_records:
+        source['artifact_hashes'][source['local_audio_records']] = audio_hash
     write(target,source); return target
 
 def start(media,folder,job=None,package=None,subtitles=None,review_type='DOCUMENTARY_REVIEW',source_context=None,defer_prepare=False,director_runtime=None):

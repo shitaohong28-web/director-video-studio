@@ -53,6 +53,8 @@ FILES += ['tools/studio_environment.py','tools/studio_media_demo.py','tools/stud
           'tools/studio_options_view.py','tools/subtitle_recheck.py','tools/test_r17_setup.py',
           'tools/test_r17_import.py','tools/test_r17_narrative.py','tools/test_r17_evidence.py',
           'tools/test_r17_integration.py','tools/studio_material_preview.py','tools/studio_preview_evidence.py','tools/interview_captions.py','tools/studio_preview_view.py','tools/test_r17_preview.py']
+FILES += ['tools/test_r18_acl_recovery.py','tools/test_r18_alignment.py',
+          'tools/test_r18_audio_records.py','tools/test_r18_dialogue.py','tools/test_r18_material.py']
 FILES += ['modules/video-director-agent/editorial-quality/v3/'+n+'.md'
           for n in ('ARCHITECTURE','KNOWLEDGE','STORYTELLING','VISUAL_AESTHETICS')]
 PUBLIC_NAMES={'README.public.md':'README.md','public.gitignore':'.gitignore'}

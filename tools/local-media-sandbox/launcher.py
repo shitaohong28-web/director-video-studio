@@ -110,7 +110,16 @@ def error_code(code):
 def write_json(path, value):
     temporary = path.with_name(path.name + '.pending')
     temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding='utf-8')
-    os.replace(temporary, path)
+    # Windows indexers and readers can deny replacement briefly. Keep the
+    # previous complete journal readable and never reapply the grant on retry.
+    for delay in (.025, .05, .1, .2, .4, None):
+        try:
+            os.replace(temporary, path)
+            return
+        except OSError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
 def sid_text(sid):
     s = w.LPWSTR()
     check(A.ConvertSidToStringSidW(sid, c.byref(s)))
@@ -215,11 +224,23 @@ def prepare(sid, created):
     for entry in state['entries']:
         grant(Path(entry['path']), sid, int(entry['access_mask'], 16))
         entry['applied'] = True
-        entry['after_sddl'] = read_dacl(Path(entry['path']))
+        _record_grant(state, entry)
         write_json(MANIFEST, state)
     state['status'] = 'APPLIED'
     write_json(MANIFEST, state)
     return state
+
+def _record_grant(state, entry):
+    # Only our fresh profile's ACEs may differ. Never turn somebody else's
+    # concurrent change into a trusted snapshot for a later restore.
+    import re
+    current = read_dacl(Path(entry['path']))
+    if state.get('profile_created'):
+        pattern = r'\([^()]*;' + re.escape(state['sid']) + r'\)'
+        if not same_dacl(re.sub(pattern, '', current), re.sub(pattern, '', entry['before_sddl'])):
+            raise RuntimeError('ACL changed while granting access: ' + entry['path'])
+    entry['after_sddl'] = current
+
 
 def extra_grants(sid, state, args):
     """Explicit opt-in paths only. Trees are scanned and fully backed up first."""
@@ -262,17 +283,33 @@ def extra_grants(sid, state, args):
         for entry in state['entries']:
             target = Path(entry['path'])
             if target == path or (tree and target.is_relative_to(path)):
-                entry['applied'] = True
+                if target.exists():
+                    _record_grant(state, entry)
+                    entry['applied'] = True
+                else:
+                    entry.update(applied=False, restore_status='PATH_REMOVED')
         write_json(MANIFEST, state)
-    for entry in state['entries']:
-        if entry['applied']:
-            if Path(entry['path']).exists():
-                entry['after_sddl'] = read_dacl(Path(entry['path']))
-            else:
-                entry.update(applied=False, restore_status='PATH_REMOVED')
     state['status'] = 'APPLIED'
     write_json(MANIFEST, state)
     return state
+
+def _interrupted_direct_grant(state, entry, current):
+    """Recover a direct read grant only if the single extra ACE is exactly ours."""
+    import re
+    sid = state.get('sid', '')
+    before, mask = entry['before_sddl'], entry.get('access_mask')
+    if (not state.get('last_grant_error') or state.get('profile_created') is not True
+            or state.get('profile') != PROFILE or entry.get('after_sddl')
+            or entry.get('snapshot_only') or mask not in ('0x1200a9', '0x120089')
+            or not re.fullmatch(r'S-1-15-2(?:-[0-9]+){7}', sid) or sid in before):
+        return False
+    rights = (mask, 'FR') if mask == '0x120089' else (mask,)
+    for right in rights:
+        ace = f'(A;;{right};;;{sid})'
+        if current.count(ace) == 1 and same_dacl(current.replace(ace, '', 1), before):
+            return True
+    return False
+
 
 def revoke():
     state = json.loads(MANIFEST.read_text(encoding='utf-8'))
@@ -290,6 +327,8 @@ def revoke():
             entry.update(applied=False, restore_status='PATH_REMOVED')
             continue
         current = read_dacl(path)
+        if _interrupted_direct_grant(state, entry, current):
+            entry.update(applied=True, after_sddl=current, recovered_direct_grant=True)
         if entry['applied'] and same_dacl(current, expected):
             entry.update(applied=False, restore_status='ALREADY_RESTORED')
         elif entry['applied'] and not same_dacl(entry.get('after_sddl',''), current):
@@ -314,6 +353,8 @@ def revoke():
         result = U.DeleteAppContainerProfile(PROFILE)
         if result:
             raise RuntimeError(f'DeleteAppContainerProfile failed: 0x{result & 0xffffffff:08x}')
+    if state.get('restore_mismatches'):
+        state['recovered_mismatches'] = state.pop('restore_mismatches')
     state['status'] = 'REVOKED'
     write_json(MANIFEST, state)
     return state
@@ -495,17 +536,11 @@ def main():
     except Exception:
         report['status'] = 'FAIL'
         report['error'] = traceback.format_exc()
-        # A failed ACL grant can follow earlier successful grants. Seal their
-        # current DACLs before returning so recovery remains compare-and-restore.
+        # Keep the last trusted snapshots. A concurrent writer may already
+        # have changed a previous path. Revoke verifies any missing evidence.
         if MANIFEST.exists():
             failed_state = json.loads(MANIFEST.read_text(encoding='utf-8'))
             if failed_state.get('status') == 'APPLYING':
-                for entry in failed_state['entries']:
-                    if entry.get('applied'):
-                        if Path(entry['path']).exists():
-                            entry['after_sddl'] = read_dacl(Path(entry['path']))
-                        else:
-                            entry.update(applied=False, restore_status='PATH_REMOVED')
                 failed_state['status'] = 'APPLIED'
                 failed_state['last_grant_error'] = report['error']
                 write_json(MANIFEST, failed_state)

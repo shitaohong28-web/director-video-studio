@@ -1,5 +1,8 @@
 """A bounded, sample-preserving fallback for high-crest-factor dialogue."""
 import math
+import re
+
+CORRECTED = "t05-dialogue-post-v1"
 
 LIMITED = "t05-dialogue-peak-v1"
 GAIN = "t05-loudness-gain-v1"
@@ -34,11 +37,32 @@ def recipe(i, tp, samples, *, allow_limiter):
     return {"version": version, "gain_db": gain, "filter": graph}
 
 
+def correction(binding, samples, probe):
+    """One retry from the parent for a small, measured shortfall, with peak reserve."""
+    if (binding.get("version") != LIMITED or not verifies_limiter(binding, samples)
+            or not isinstance(probe, dict) or set(probe) != {"input_i", "input_tp", "aac_sha256",
+                                                           "receipt_sha256", "binding_sha256"}
+            or any(not isinstance(probe[k], str) or not re.fullmatch("[a-f0-9]{64}", probe[k])
+                   for k in ("aac_sha256", "receipt_sha256", "binding_sha256"))
+            or any(type(probe[k]) not in (int, float) or not math.isfinite(probe[k]) for k in ("input_i", "input_tp"))
+            or not -16.75 <= probe["input_i"] < -16 or probe["input_tp"] > -3):
+        raise ValueError("insufficient measured dialogue margin for one 1 dB correction")
+    graph = binding["filter"].replace("[outa]", ",volume=1dB:precision=double[outa]")
+    return dict(binding, version=CORRECTED, post_gain_db=1, retry_probe=dict(probe), filter=graph)
+
+
 def verifies_limiter(binding, samples):
     try:
         m = binding["measured"]
         expected = recipe(m["input_i"], m["input_tp"], samples, allow_limiter=True)
-        return (expected["version"] == LIMITED and binding.get("resampling") == "none"
-                and all(binding.get(k) == v for k, v in expected.items()))
+        if expected["version"] != LIMITED or binding.get("resampling") != "none":
+            return False
+        if binding.get("version") == CORRECTED:
+            if type(binding.get("post_gain_db")) is not int:
+                return False
+            expected = correction(dict(expected, resampling="none", measured=m), samples, binding["retry_probe"])
+        elif "post_gain_db" in binding or "retry_probe" in binding:
+            return False
+        return all(binding.get(k) == v for k, v in expected.items())
     except (KeyError, TypeError, ValueError, OverflowError):
         return False

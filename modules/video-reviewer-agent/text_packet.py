@@ -40,6 +40,31 @@ def validate_initial_fields(value):
     visit(value)
 
 
+def _blind_inventory(inventory):
+    """Keep local clock references verifiable without pointing at the Director's QA."""
+    import copy
+    mapping = inventory.get("time_mapping")
+    if not isinstance(mapping, dict):
+        return inventory
+    hashes = inventory.get("artifact_sha256") or {}
+    measured = inventory.get("segment_content_sync") or {}
+    # Only the two registered local RAW -> POOL references may use this alias.
+    # Leave all other paths subject to the same strict initial-packet checks.
+    result = copy.deepcopy(inventory)
+    for edge in result["time_mapping"].get("edges", {}).get("POOL", []):
+        ref = edge.get("evidence") or {}
+        if ref.get("location") != "qa/automated.json":
+            continue
+        if (edge.get("evidence_scope") != "raw_to_pool"
+                or ref.get("method") != "registered local file SHA256 equality"
+                or measured.get("gate") != "PASS" or not hashes.get("source_manifest")
+                or not hashes.get("segment_qa")
+                or not ref.get("sha256") == hashes["segment_qa"] == measured.get("qa_sha256")):
+            raise ValueError("unbound local recording reference in blind review")
+        ref["location"] = "artifact_sha256.segment_qa"
+    return result
+
+
 def _bound_auto_summary(job, manifest, media_hash):
     """Later-phase facts only. Never promote unattached text to measured QA."""
     from revision_transaction import require_local
@@ -292,6 +317,128 @@ def local_source_anchors(job, manifest, media_hash, mapping, cues, *, clock=None
     return result
 
 
+def _source_audio_binding(package):
+    """Bind a source-clock excerpt to the registered master, never the review clock."""
+    import video_workflow as workflow
+    from revision_transaction import require_local
+    if not package.get('director_job'):
+        raise ValueError('local source audio requires a registered source')
+    job = Path(package['director_job']).resolve()
+    manifest = read(require_local(job, 'job_manifest.json'))
+    source = read(require_local(job, 'source_manifest.json'))
+    plan, plan_sha = _snapshot(require_local(job, workflow.PLAN_NAME))
+    identity, review = manifest.get('identity') or {}, manifest.get('review') or {}
+    rights, clock = source.get('rights') or {}, source.get('timebase') or {}
+    key = source.get('sha256')
+    if (manifest.get('studio_task') or not source.get('source_url')
+            or manifest.get('source_url') != source['source_url']
+            or source.get('status') != 'READY' or rights.get('editable') is not True
+            or rights.get('revoked') or not isinstance(rights.get('basis'), str)
+            or not rights['basis'].strip() or clock.get('verified') is not True or not clock.get('evidence')
+            or review.get('sha256') != package['identity']['media_sha256']
+            or plan_sha != package['identity'].get('plan_sha256')
+            or workflow.sha256_json(plan) != review.get('plan_hash') or plan.get('source_hash') != key
+            or not source.get('media_path') or not plan.get('source')
+            or job/plan['source'] != Path(source['media_path'])):
+        raise ValueError('unbound local ASR source, plan or candidate')
+    if identity.get('platform') == 'local_test' or source['source_url'].startswith('local://'):
+        if identity.get('platform') != 'local_test' or not _authorized_local_source(source, identity.get('sha256')):
+            raise ValueError('unauthorized local ASR source')
+    probe = source.get('probe') or {}
+    return key, probe.get('audio_duration', probe.get('duration')), clock.get('kind')
+
+
+def local_audio_snapshot(package, audio, phase, *, adding=False, replay=False):
+    """Check the package seal against the exact JSON bytes used for projection."""
+    import re
+    from local_audio import finite_time, check_audio_request, pcm_range, sealed_wav, verify_audio_files
+    from media import digest
+    from media_policy import local_file
+    if phase not in ('independent', 'source_check'):
+        raise ValueError('unknown local ASR phase')
+    if Path(audio).suffix.lower() != '.json':
+        raise ValueError('local ASR requires a JSON record')
+    path = local_file(audio)
+    registered = package.get('local_audio_records')
+    if (path.suffix.lower() != '.json' or (registered or not adding) and registered != str(path)):
+        raise ValueError('unregistered local ASR evidence path')
+    records, observed = _snapshot(path)
+    expected = package.get('artifact_hashes', {}).get(str(path))
+    if (registered or expected or not adding) and expected != observed:
+        raise ValueError('unsealed local ASR evidence')
+    if not isinstance(records, list) or not records:
+        raise ValueError('invalid local ASR evidence')
+    projected, source = [], None
+    for record in records:
+        identity = record.get('identity') if isinstance(record, dict) else None
+        if not isinstance(identity, dict):
+            raise ValueError('missing local ASR identity')
+        clock = record.get('clock')
+        key = identity.get('input_sha256')
+        if (not isinstance(clock, str) or not clock or clock != identity.get('input_clock')
+                or not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key)
+                or identity.get('no_initial_prompt') is not True or record.get('key') != digest(identity)):
+            raise ValueError('inconsistent local ASR input identity')
+        measured = 'pcm_measurement' in record
+        if clock == 'output':
+            expected_input, limit = package['identity']['media_sha256'], package['duration']
+        else:
+            if measured and clock not in ('source', 'local_master', 'capture_pool'):
+                raise ValueError('unknown local ASR source clock')
+            if phase == 'independent':
+                continue  # Do not consult the source manifest or expose source excerpts.
+            if source is None:
+                source = _source_audio_binding(package)
+            expected_input, limit, kind = source
+            if clock != 'source' and (clock != kind or clock not in ('local_master', 'capture_pool')):
+                raise ValueError('unverified local ASR source clock')
+        if key != expected_input:
+            raise ValueError('local ASR input does not match its media')
+        start, end = identity.get('start'), identity.get('end')
+        check_audio_request(start, end)
+        span = record.get('actual_audio_range')
+        if (not isinstance(span, list) or len(span) != 2 or not all(map(finite_time, span))
+                or not finite_time(limit) or span[0] != start or not start < span[1] <= min(end, limit)):
+            raise ValueError('invalid local ASR coverage')
+        a, b = span
+        if measured:
+            pcm = record['pcm_measurement']
+            wav = sealed_wav(record)
+            if (span != pcm_range(start, end, pcm)
+                    or record['artifact_hashes'].get(str(wav)) != pcm['wav_sha256']):
+                raise ValueError('local ASR coverage does not match measured PCM')
+        elif adding or span != [start, end]:
+            raise ValueError('unmeasured local ASR requires verified PCM')
+        if not isinstance(record.get('rows'), list):
+            raise ValueError('invalid local ASR rows')
+        item = dict(clock=clock, actual_audio_range=span, input_sha256=key, no_initial_prompt=True,
+                    text_segments=[], not_continuous_hearing=True)
+        if not replay:
+            item['pcm_measurement_status'] = 'MEASURED' if measured else 'UNVERIFIED_LEGACY_RANGE'
+            if measured:
+                item.update(frame_count=pcm['frame_count'], sample_rate_hz=pcm['sample_rate_hz'])
+        for row in record['rows']:
+            if not isinstance(row, dict) or not isinstance(row.get('text'), str):
+                raise ValueError('invalid local ASR text')
+            x, y = row.get('input_start'), row.get('input_end')
+            if not finite_time(x) or not finite_time(y) or x > y:
+                raise ValueError('invalid local ASR segment timestamps')
+            if x >= b or (not replay and (y <= a or x == y)):
+                continue
+            text = row['text'][:240]
+            if re.search(r'(?i)(?:[a-z]:[\\/]|\\\\|(?:^|\s)/[^/\s]+/|data:[^,\s]+;base64,)', text):
+                raise ValueError('local ASR excerpt contains a path or binary payload')
+            segment = dict(start=max(a, x), end=max(a, min(b, y)), text_excerpt=text)
+            flag = 'timestamp_clamped_to_real_pcm' if measured or replay else 'timestamp_clamped_to_declared_range'
+            segment[flag] = y > b or x < a
+            item['text_segments'].append(segment)
+        projected.append(item)
+    if adding:
+        for record in records:
+            verify_audio_files(record)
+    return projected, observed
+
+
 def export(package,out,perception=None,audio=None,phase='independent'):
     p,package_hash=_snapshot(package)
     base=Path(p.get('base_evidence',str(Path(package).parent))); out=Path(out).resolve(); out.mkdir(parents=True,exist_ok=True)
@@ -362,10 +509,14 @@ def export(package,out,perception=None,audio=None,phase='independent'):
                                       "expected_frames":key.get("expected_frames"), "time_mapping":"UNKNOWN"}
         elif mode == "CHUNK_CACHE" or (job / chunk_cache.MANIFEST_REL).is_file():
             from sync_inventory import read_sync_inventory
-            inventory = read_sync_inventory(job, p['identity']['media_sha256'])
+            # Sealed older packets keep their original coordinate scope on replay.
+            include_local = (not target.exists() or 'source_manifest' in
+                             read(target).get('sync_inventory', {}).get('artifact_sha256', {}))
+            inventory = read_sync_inventory(job, p['identity']['media_sha256'],
+                                            include_local_recording=include_local)
             if inventory['status'] != 'COMPLETE':
                 raise ValueError('G5 sync inventory blocked: ' + str(inventory['issues'][:6]))
-            data['sync_inventory'] = inventory
+            data['sync_inventory'] = _blind_inventory(inventory) if phase == 'independent' else inventory
     if p.get('review_scope'):
         scope=p['review_scope']
         data['review_scope']={k:scope[k] for k in ['mode','dirty_ranges','analysis_ranges','unchanged_ranges','affected_story_relations','global_checks','inherited_perception_meaning']}
@@ -378,12 +529,13 @@ def export(package,out,perception=None,audio=None,phase='independent'):
             if receipt['artifact_hashes'].get(str(path.resolve()))!=sha(path): raise ValueError('unsealed local evidence')
         v=read(folder/'visual_candidates.json'); a=read(folder/'audio_candidates.json')
         data['local_perception']={'coverage':read(folder/'chapter_coverage.json'),'black':v['black'],'freeze':v['freeze'],'flash':v['flash'],'gradual_transition_candidates':v['gradual_transition_candidates'],'spectral_boundaries':a['spectral_boundaries'],'caption_alignment_candidates':a['caption_alignment_candidates'],'total_face_layout_samples':len(v['face_layout_samples']),'vad_provider':a['vad_provider'],'vad_tested_range':a['vad_tested_range'],'diarization':a['diarization'],'lip_sync':a['lip_sync'],'receipt_sha256':sha(folder/'perception.json')}
-    if audio:
-        records=read(audio); data['local_audio_text']=[]
-        for r in records:
-            if phase=='independent' and r['clock']!='output': continue
-            a,b=r['actual_audio_range']
-            data['local_audio_text'].append({'clock':r['clock'],'actual_audio_range':[a,b],'input_sha256':r['identity']['input_sha256'],'no_initial_prompt':r['identity']['no_initial_prompt'],'text_segments':[{'start':max(a,min(b,s['input_start'])),'end':max(a,min(b,s['input_end'])),'text_excerpt':s['text'][:240],'timestamp_clamped_to_real_pcm':s['input_end']>b or s['input_start']<a} for s in r['rows'] if s['input_start']<b],'not_continuous_hearing':True})
+    if audio or p.get('local_audio_records'):
+        replay = (target.is_file() and _previous_dispatch(target, phase)
+                  and 'local_audio_records_sha256' not in read(target).get('provenance', {}))
+        rows, audio_hash = local_audio_snapshot(p, audio or p['local_audio_records'], phase, replay=replay)
+        data['local_audio_text'] = rows
+        if not replay:
+            data['provenance']['local_audio_records_sha256'] = audio_hash
     if p.get('local_dense_records'):
         data['dense_frame_metadata']=[]
         for r in read(p['local_dense_records']):
@@ -480,7 +632,10 @@ def export(package,out,perception=None,audio=None,phase='independent'):
             del data['sync_inventory']
         if 'sync_inventory' in sealed and 'sync_inventory' not in data and p.get('director_job'):
             from sync_inventory import read_sync_inventory
-            data['sync_inventory']=read_sync_inventory(job,p['identity']['media_sha256'])
+            inventory = read_sync_inventory(job,p['identity']['media_sha256'])
+            data['sync_inventory'] = _blind_inventory(inventory) if phase == 'independent' else inventory
+            if phase == 'independent':
+                validate_initial_fields(data)
         if sealed!=data: raise ValueError('sealed text packet changed; use a new packet revision')
     else: write(target,data)
     return target

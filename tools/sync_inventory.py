@@ -462,7 +462,49 @@ def read_segment_content_sync(job, candidate_sha256, *, plan=None):
                 "error": "SEGMENT_CONTENT_SYNC_UNBOUND"}
 
 
-def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=None):
+def _registered_recording(source, source_bytes, plan, observed):
+    """Identity between a registered local file and its Pool. No external clock inference.
+
+    The segment QA reader has rehashed the Plan, source, candidate and registration.
+    Never infer RAW from a general timebase.verified flag or a captured timecode.
+    """
+    clock = _obj(source.get("timebase"))
+    binding = _obj(observed.get("binding"))
+    file_sha = source.get("sha256")
+    if (not _sha(file_sha) or file_sha != plan.get("source_hash")
+            or source.get("source_url") != "local://sha256/" + file_sha
+            or source.get("status") != "READY" or not source_bytes
+            or any(k in source for k in ("mapping", "source_mapping", "capture_evidence",
+                                         "capture_manifest", "embedded_audio", "clock_model"))
+            or clock.get("kind") != "local_master" or clock.get("verified") is not True
+            or clock.get("clock_model") or clock.get("capture_manifest_path")
+            or _number(clock.get("offset_seconds", 0)) != 0
+            or observed.get("gate") != "PASS" or not _sha(observed.get("qa_sha256"))
+            or binding.get("source_sha256") != file_sha
+            or binding.get("source_manifest_sha256") != sha256(source_bytes).hexdigest()
+            or not source.get("media_path") or not plan.get("source")
+            or Path(source["media_path"]).resolve() != Path(plan["source"]).resolve()):
+        return source
+    probe = _obj(source.get("probe"))
+    rows = []
+    for stream, key in (("video", "time_base"), ("audio", "audio_time_base")):
+        if stream == "audio" and probe.get("has_audio") is not True:
+            continue
+        duration, base = _number(probe.get(stream + "_duration")), _number(probe.get(key))
+        if not duration or duration <= 0 or not base or base <= 0:
+            continue
+        rows.append({"streams": [stream], "pool_in": 0, "pool_out": str(duration),
+                     "raw_in": 0, "raw_out": str(duration), "raw_sha256": file_sha,
+                     "raw_probe": probe, "time_transform": {"kind": "LINEAR", "rate": 1},
+                     "raw_evidence": {"location": "qa/automated.json",
+                                      "sha256": observed["qa_sha256"],
+                                      "method": "registered local file SHA256 equality",
+                                      "verified_scope": "identical file coordinates only, no remote clock or perception",
+                                      "uncertainty_seconds": "0"}})
+    return {**source, "mapping": rows} if rows else source
+
+
+def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=None, include_local_recording=False):
     """Read bounded existing JSON below a job directory and build its sync inventory."""
     root = Path(job).resolve()
     errors = []
@@ -511,13 +553,22 @@ def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=Non
         sound = read(preview + ".audio-contract.json")
     else:
         effective = _obj(report.get("effective_audio"))
+        wanted = effective.get("parent_receipt_sha256")
+        owner = read("job_manifest.json", optional=True)
+        if owner:
+            prior_stage = _obj(_obj(parse(owner, "job_manifest.json").get("stages")).get("audio_master"))
+            prior_input = _obj(prior_stage.get("input"))
+            if prior_stage.get("status") == "DONE" and prior_input.get("normalization_contract") == 3:
+                # The mux points at the derivative. Locate the source by its
+                # exact registered receipt, then check both links below.
+                wanted = prior_input.get("parent")
         matches = []
         try:
             chunks_dir = require_local(root, "cache/chunks")
             for path in sorted(chunks_dir.glob("global-audio-*.m4a.audio-contract.json")):
                 raw = read(path.relative_to(root))
                 receipt = _obj(parse(raw, path.name).get("receipt"))
-                if receipt and sha256_json(receipt) == effective.get("parent_receipt_sha256"):
+                if receipt and sha256_json(receipt) == wanted:
                     matches.append(raw)
         except (OSError, ValueError):
             _issue(errors, "AUDIO_RECEIPT_DIRECTORY_UNSAFE")
@@ -554,8 +605,8 @@ def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=Non
                 out_loudness = _obj(norm_report.get("output"))
                 in_loudness = _obj(norm_report.get("input"))
                 measured = deriv_binding.get("measured")
-                from dialogue_master import LIMITED, verifies_limiter, expected_gain as target_gain
-                limited = deriv_binding.get("version") == LIMITED
+                from dialogue_master import LIMITED, CORRECTED, verifies_limiter, expected_gain as target_gain
+                limited = deriv_binding.get("version") in (LIMITED, CORRECTED)
                 try:
                     out_i = float(out_loudness["input_i"])
                     out_tp = float(out_loudness["input_tp"])
@@ -593,9 +644,26 @@ def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=Non
                 if limited:
                     pcm = _obj(_obj(parent_receipt_obj.get("aac")).get("effective_pcm"))
                     stage_binding_ok = (verifies_limiter(deriv_binding, pcm.get("sample_count"))
-                                        and norm_report.get("processing") == LIMITED
+                                        and norm_report.get("processing") == deriv_binding.get("version")
                                         and norm_report.get("filter") == deriv_binding.get("filter"))
-                elif "processing" in norm_report or "filter" in norm_report:
+                    if stage_binding_ok and deriv_binding.get("version") == CORRECTED:
+                        probe = deriv_binding["retry_probe"]
+                        path = "cache/audio/MASTER-" + probe["binding_sha256"] + ".m4a.audio-contract.json"
+                        prior = parse(read(path), "first_audio_derivative")
+                        first = _obj(prior.get("binding"))
+                        receipt = _obj(prior.get("receipt"))
+                        stage_binding_ok = (first.get("version") == LIMITED
+                            and verifies_limiter(first, pcm.get("sample_count"))
+                            and first.get("parent") == deriv_parent and first.get("measured") == measured
+                            and first.get("source_sha256") == deriv_binding.get("source_sha256")
+                            and sha256_json(first) == probe["binding_sha256"] == receipt.get("binding_sha256")
+                            and sha256_json(receipt) == probe["receipt_sha256"] and receipt.get("status") == "PASS"
+                            and prior.get("aac_sha256") == probe["aac_sha256"] == receipt.get("aac_sha256")
+                            and norm_report.get("retry_probe") == probe and norm_report.get("post_gain_db") == 1)
+                if deriv_binding.get("version") != CORRECTED and any(
+                        k in norm_report for k in ("retry_probe", "post_gain_db")):
+                    stage_binding_ok = False
+                if not limited and ("processing" in norm_report or "filter" in norm_report):
                     stage_binding_ok = False
                 if "output_hashes" in stage:
                     out_hashes = stage.get("output_hashes")
@@ -630,9 +698,13 @@ def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=Non
         except (TypeError, ValueError, OSError):
             _issue(errors, "MASTER_AUDIO_STAGE_MISSING_OR_UNSAFE")
     candidate_bytes = read("qa/p0-candidate-certification.json")
+    observed = read_segment_content_sync(root, candidate_sha256, plan=plan)
     if mapping is None and plan:
-        source = parse(read("source_manifest.json", optional=True), "source_manifest.json")
+        source_bytes = read("source_manifest.json", optional=True)
+        source = parse(source_bytes, "source_manifest.json")
         try:
+            if include_local_recording:
+                source = _registered_recording(source, source_bytes, plan, observed)
             plan_sha = sha256(plan_bytes).hexdigest()
             cert = parse(candidate_bytes, "candidate")
             clock = _clock(_obj(cert.get("video_clock")),candidate_sha256,cert.get("actual_decoded_frames"),require_grid=True,timing=manifest.get("timing_contract"))
@@ -670,7 +742,6 @@ def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=Non
                 master={"sha256":candidate_sha256,"probe":probe,"segments":segments})
         except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError, RuntimeError):
             _issue(errors, "PROGRAM_MAPPING_BUILD_FAILED")
-    observed = read_segment_content_sync(root, candidate_sha256, plan=plan)
     if segment_sync is not None and segment_sync != observed:
         _issue(errors, "SEGMENT_CONTENT_SYNC_OVERRIDE_MISMATCH", domain="PROGRAM")
     if observed["required"] and observed["gate"] == "UNKNOWN":
@@ -683,7 +754,55 @@ def read_sync_inventory(job, candidate_sha256, *, mapping=None, segment_sync=Non
                                      segment_sync=observed)
     if observed.get("qa_sha256"):
         inventory["artifact_sha256"]["segment_qa"] = observed["qa_sha256"]
+        if include_local_recording:
+            inventory["artifact_sha256"]["source_manifest"] = observed["binding"]["source_manifest_sha256"]
     if errors:
         inventory["status"] = "BLOCKED"
         inventory["issues"].extend(errors)
     return inventory
+
+
+
+def trace_job_time(job, points, *, from_domain, to_domain, stream="both", asset_hash=None):
+    """Read-only coordinates for the currently registered, measured chunk candidate."""
+    from chunk_cache import digest_file
+    from director_job_lock import lock
+    from time_mapping import query_time_mapping
+    from video_workflow import sha256_json, require_no_pending_patch_recovery
+
+    if (from_domain == to_domain or stream not in ("both", "video", "audio")
+            or not 1 <= len(points) <= 128 or any(_number(p) is None or _number(p) < 0 for p in points)):
+        raise ValueError("Expected 1..128 nonnegative seconds and two different time domains")
+    root = Path(job).resolve()
+    with lock(root, create=False):
+        require_no_pending_patch_recovery(root)
+        manifest = _json(require_local(root, "job_manifest.json").read_bytes())
+        review = _obj(manifest.get("review"))
+        media = require_local(root, "REVIEW_MASTER.mp4")
+        state = _json(require_local(root, "STATE.json").read_bytes())
+        plan = require_local(root, "MASTER_EDIT_PLAN.json").read_bytes()
+        plan_hash = sha256_json(_json(plan))
+        if (state.get("dirty_scopes") != [] or not _sha(review.get("sha256"))
+                or not review.get("path") or (root / review["path"]).resolve() != media
+                or review.get("plan_hash") != plan_hash or digest_file(media) != review["sha256"]):
+            raise ValueError("TRACE_BLOCKED: no clean, current REVIEW and Plan binding")
+        cert = _json(require_local(root, "qa/p0-candidate-certification.json").read_bytes())
+        key = _obj(cert.get("key"))
+        binding = _obj(key.get("binding"))
+        if (cert.get("status") != "PASS" or key.get("output_sha256") != review["sha256"]
+                or binding.get("plan_hash") != plan_hash or binding.get("render_mode") != "CHUNK_CACHE"):
+            raise ValueError("TRACE_BLOCKED: registered chunk candidate certificate required")
+        inventory = read_sync_inventory(root, review["sha256"], include_local_recording=True)
+        if (inventory["status"] != "COMPLETE" or inventory["plan_digest"] != plan_hash
+                or inventory["artifact_sha256"]["plan"] != sha256(plan).hexdigest()):
+            raise ValueError("TRACE_BLOCKED: incomplete or stale sync inventory " +
+                             str([row["code"] for row in inventory["issues"][:5]]))
+        graph = inventory["time_mapping"]
+        streams = ("video", "audio") if stream == "both" else (stream,)
+        rows = [query_time_mapping(graph, at, from_domain=from_domain, to_domain=to_domain,
+                                   stream=name, asset_hash=asset_hash)
+                for at in points for name in streams]
+        return {"candidate_sha256": review["sha256"], "plan_hash": plan_hash,
+                "plan_sha256": inventory["artifact_sha256"]["plan"], "mapping_status": graph["status"],
+                "scope": "Recorded time coordinates only. Unmeasured timestamps, speech and lip sync remain unknown.",
+                "queries": rows}

@@ -101,8 +101,10 @@ DEPENDENCY_CATALOG: dict[str, dict[str, Any]] = {
 def _is_windows_store_stub(path_str: str | None) -> bool:
     if not path_str:
         return False
-    low = path_str.replace("/", "\\").lower()
-    return "\\windowsapps\\" in low or low.rsplit("\\", 1)[-1] in {"py.exe", "pymanager.exe"}
+    low = path_str.replace("\\", "/").lower()
+    parts = low.split("/")
+    return ("windowsapps" in parts[:-1] or parts[-1] in {"py.exe", "pymanager.exe"}
+            or (len(parts) > 1 and parts[-2] == "pymanager" and parts[-1] in {"python.exe", "python3.exe"}))
 
 
 def _parse_version_tuple(raw: str | None) -> tuple[int, int, int] | None:

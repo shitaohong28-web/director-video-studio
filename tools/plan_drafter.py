@@ -1077,6 +1077,48 @@ def _complement(rows, keeps, alternative, left, tail):
     ]}
 
 
+def _word_clearance(point, spans):
+    guard = Fraction(1, 25)
+    return all(b + guard <= point or point + guard <= a for a, b in spans)
+
+
+def _clearance_moves(doc, option, frame, spans):
+    """只认当前自动方案的一帧内收记录。逐句正文及词归属由 row_kept 再核对。"""
+    if not doc or frame < Fraction(1, 240) or not spans:
+        return {}
+    oid = option.get("option_id")
+    auto = doc.get("auto_structure") or {}
+    alignment = (doc.get("frame_alignment") or {}).get(oid) or {}
+    if (auto.get("version") != 1 or alignment.get("status") != "ALIGNED"
+            or alignment.get("fps_rational") != str(1 / frame)):
+        return {}
+    stored = next((o for o in doc.get("options") or [] if o.get("option_id") == oid), None)
+    if not stored or (auto.get("timeline_sha256") or {}).get(oid) != _geometry_digest(stored):
+        return {}
+    # 物化会合并保护区、将 DELETE 编号放在 spec 外。按实际节目顺序逐段比对剪口。
+    if option is not stored:
+        if ([(k.get("id"), _span(k)) for k in option["keeps"]]
+                != [(k.get("id"), _span(k)) for k in stored["keeps"]]
+                or list(map(_span, option.get("deletes") or [])) != list(map(_span, stored.get("deletes") or []))):
+            return {}
+    moves = {}
+    for adj in alignment.get("adjustments") or []:
+        if (not isinstance(adj, dict) or adj.get("reason") != "PRESERVE_WORD_CLEARANCE"
+                or adj.get("shared") is not False or adj.get("status") != "HUMAN_LISTENING_REQUIRED"
+                or type(adj.get("frame")) is not int or type(adj.get("outward_frame")) is not int):
+            continue
+        edge, outward = adj["frame"] * frame, adj["outward_frame"] * frame
+        try:
+            original = p0.parse_rational(adj["transcript_sec"])
+        except (KeyError, ValueError, TypeError, ZeroDivisionError, OverflowError):
+            continue
+        if (adj.get("source_sec") == str(edge) and abs(edge - outward) == frame
+                and min(edge, outward) < original < max(edge, outward)
+                and _word_clearance(edge, spans) and not _word_clearance(outward, spans)):
+            moves[original, edge] = adj
+    return moves
+
+
 def _align_automatic_option(option, rows, words, source, frame):
     """每个源边界仅分配一次。向外保留首尾；共边以同一个整帧连接，禁止越过已知词。"""
     if not frame or frame < Fraction(1, 240):
@@ -1099,6 +1141,18 @@ def _align_automatic_option(option, rows, words, source, frame):
         continuous = shared and sides["out_sec"] + 1 == sides["in_sec"]
         candidates = (sorted({lo, hi}, key=lambda t: (abs(t - original), t)) if shared
                       else [lo if "in_sec" in sides else hi])
+        # Check the same 40 ms guard as the audio cut audit *before* a
+        # person auditions the draft. Consider the other side of the transcript
+        # edge only when every affected spoken word remains in the kept row.
+        preferred = candidates[0]
+        if not shared and lo != hi and spans:
+            alternate = hi if preferred == lo else lo
+            edge_owner = keeps[next(iter(sides.values()))]
+            trimmed_start, trimmed_end = sorted((original, alternate))
+            protected = any(p0.parse_rational(a) < trimmed_end and p0.parse_rational(b) > trimmed_start
+                            for a,b in edge_owner.get("protect") or [])
+            if not protected and not _word_clearance(preferred, spans) and _word_clearance(alternate, spans):
+                candidates.insert(0, alternate)
         if shared and not continuous and lo != hi and not spans:
             raise PlanDraftError(
                 f"DRAFT_UNSAFE_SPEECH_CUT: {option['option_id']} 原片 {float(original):.6f}s 的共边已重排，"
@@ -1116,8 +1170,12 @@ def _align_automatic_option(option, rows, words, source, frame):
             if crossing:
                 reasons.append(f"与原词 {float(crossing[0]):.6f}–{float(crossing[1]):.6f}s 重叠")
                 continue
-            if shared and not continuous and original != aligned:
+            inward = not shared and aligned != preferred
+            if (inward or shared and not continuous) and original != aligned:
                 affected = [row for row in rows if row["start"] < right and left < row["end"] and _is_lexical(row["text"])]
+                if inward and not affected:
+                    reasons.append("缺少相邻完整话轮，保留原始向外对齐")
+                    continue
                 if any(not _whole_row_words(
                     row, aligned if aligned > original else row["start"],
                     aligned if aligned < original else row["end"], words,
@@ -1129,6 +1187,8 @@ def _align_automatic_option(option, rows, words, source, frame):
                 reviews.append({"transcript_sec": str(original), "source_sec": str(aligned),
                                 "frame": int(aligned / frame), "shared": shared,
                                 "status": "HUMAN_LISTENING_REQUIRED"})
+                if inward:
+                    reviews[-1].update(reason="PRESERVE_WORD_CLEARANCE", outward_frame=int(preferred / frame))
             break
         if original not in mapping:
             raise PlanDraftError(f"DRAFT_UNSAFE_SPEECH_CUT: {option['option_id']} 原片 {float(original):.6f}s "
@@ -1180,6 +1240,11 @@ def draft_plan_from_structural_options(
             candidate = copy.deepcopy(opt)
             try:
                 alignments[oid] = _align_automatic_option(candidate, rows, words, source, frame)
+                if not alignments[oid]["adjustments"] and options_doc.get("frame_alignment"):
+                    # 重新选版时旧方案已在帧线上。只保留仍可用当前词表验证的内收依据。
+                    spans = [(p0.parse_rational(w["start"]), p0.parse_rational(w["end"])) for w in words]
+                    prior = _clearance_moves(options_doc, opt, frame, spans)
+                    alignments[oid]["adjustments"] = copy.deepcopy(list(prior.values()))
                 opts[i] = candidate
             except PlanDraftError as error:
                 alignments[oid] = {"status": "BLOCKED", "reason": str(error)}
@@ -1190,10 +1255,11 @@ def draft_plan_from_structural_options(
         recommendation_reason=options_doc.get("recommendation_reason"),
     )
     opts = options_doc["options"]
-    _compare_options(research, options_doc, target, frame=frame, source_words=registered)
     if hashes:
         options_doc["auto_structure"] = {"version": 1, "timeline_sha256": hashes}
         options_doc["frame_alignment"] = alignments
+    _compare_options(research, options_doc, target, frame=frame, source_words=registered)
+    if hashes:
         for oid, alignment in alignments.items():
             if alignment["status"] == "BLOCKED":
                 audit = options_doc["coherence_audits"][oid]
@@ -1523,7 +1589,8 @@ def build_deep_narrative_graph(research: dict[str, Any]) -> dict[str, Any]:
 
 
 def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], *,
-                              frame: Fraction = Fraction(0), source_words: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                              frame: Fraction = Fraction(0), source_words: list[dict[str, Any]] | None = None,
+                              structure: dict[str, Any] | None = None) -> dict[str, Any]:
     """检查单个结构方案的 7 类内容剪辑连贯性缺陷，并给出精确补回片段与新增时长（R16）。
 
     检查范围：
@@ -1636,6 +1703,7 @@ def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], 
     unknown = False
     words = _lexical_words(research, source_words)
     word_spans = [(p0.parse_rational(w["start"]), p0.parse_rational(w["end"])) for w in words]
+    moves = _clearance_moves(structure, option, frame, word_spans) if not invalid else {}
 
     def row_kept(row, ks, ke):
         if ks <= row["start"] and row["end"] <= ke:
@@ -1647,7 +1715,9 @@ def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], 
             ks <= row["start"] < ke < row["end"] and row["end"] - ke < frame
             and ke % frame == 0 and any(s == ke for _, s, _, _ in keep_intervals)
         )
-        return shared_edge and _whole_row_words(row, ks, ke, words)
+        inward = ((ks <= row["start"] or (row["start"], ks) in moves)
+                  and (row["end"] <= ke or (row["end"], ke) in moves))
+        return (shared_edge or inward) and _whole_row_words(row, ks, ke, words)
 
     if option.get("enforce_word_ownership") and not invalid:
         for left, right in zip(keeps, keeps[1:]):
@@ -1669,10 +1739,10 @@ def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], 
                 break
         for idx, row in matched:
             if row["start"] < ks or row["end"] > ke:
-                # 重排后两侧仍共用同一源帧。仅在缩短的一侧逐词、逐字复核通过时保留复听提醒。
+                # 重排共边或自动内收都须逐词、逐字复核，且仍需人工复听。
                 if row_kept(row, ks, ke):
                     relisten_ranges.append({"source_range_sec": [float(row["start"]), float(row["end"])],
-                                            "reason": "重排共边已按整帧对齐，原词完整。请复听句首句尾与停顿。"})
+                                            "reason": "剪口已按整帧对齐，原词完整。请复听句首句尾与停顿。"})
                     continue
                 code = "NEGATION_OR_QUALIFIER_LOST" if _qualifies(_speech(row)) else "PARTIAL_TRANSCRIPT_ROW"
                 add_defect(code, "FAIL", kid, "剪口仅保留了原句的一部分。", row, "补齐整句，核对限定、否定与指代。")
@@ -1971,7 +2041,12 @@ def audit_plan_narrative(research: dict[str, Any], plan: dict[str, Any], *,
         fps = ((plan.get("chunk_cache") or {}).get("render_settings") or {}).get("fps_rational")
         if fps and p0.parse_rational(fps) > 0:
             frame = 1 / p0.parse_rational(fps)
-    result = audit_narrative_coherence(research, option, frame=frame, source_words=source_words)
+    structure = plan.get("structural_options") or {}
+    if (structure.get("selected_option_id") != option["option_id"]
+            or (prior.get("registered_words") and not source_words)):
+        structure = None
+    result = audit_narrative_coherence(research, option, frame=frame, source_words=source_words,
+                                       structure=structure)
     if prior.get("registered_words") and not source_words and prior.get("timed_words_checked"):
         result["defects"].append({
             "code": "WORD_EVIDENCE_UNAVAILABLE", "severity": "WARN", "at_keep_id": "PLAN",
@@ -2015,7 +2090,8 @@ def _compare_options(research: dict[str, Any], doc: dict[str, Any], target: Any,
     }
     for opt in doc["options"]:
         oid = opt["option_id"]
-        audit = audits[oid] = audit_narrative_coherence(research, opt, frame=frame, source_words=source_words)
+        audit = audits[oid] = audit_narrative_coherence(research, opt, frame=frame, source_words=source_words,
+                                                       structure=doc)
         metrics = _speech_metrics(rows, opt)
         fit = _duration_fit(opt["estimated_duration_sec"], target, available, metrics["speech_sec"])
         _report_fit(audit, fit)
@@ -2047,7 +2123,7 @@ def _topic_words(text: str) -> set[str]:
 
 def _story_units(
     rows: list[dict[str, Any]], graph: dict[str, Any], words: list[dict[str, Any]],
-    research: dict[str, Any], goal: str | None,
+    research: dict[str, Any], goal: str | None, *, breaks=None,
 ) -> list[dict[str, Any]]:
     """以完整话轮和句子为最小单元，将问答、指代、限定和结果与必要的前文绑定。"""
     word_spans = [(p0.parse_rational(w["start"]), p0.parse_rational(w["end"])) for w in words]
@@ -2066,6 +2142,26 @@ def _story_units(
 
     qa_answers = {p["answer_index"] for p in graph["qa_pairs"]}
     marked_turns = sum(r["text"].startswith(">>") for r in rows) >= 2
+    # Explicit chapter marks can override a leading pronoun heuristic only.
+    # Never detach answers, qualifications, overlapping words or unfinished sentences.
+    boundaries = set()
+    for raw in breaks or ():
+        if type(raw) not in (float, int) or not math.isfinite(raw) or raw <= 0:
+            raise PlanDraftError("INVALID_TURN_BREAK: 请填写新话轮在原片中的起始秒数。")
+        at = Fraction(str(raw))
+        matches = [i for i, r in enumerate(rows) if r["start"] == at]
+        if len(matches) != 1 or matches[0] == 0:
+            raise PlanDraftError(f"INVALID_TURN_BREAK: 原片 {raw:g} 秒不是唯一的新话轮起点。")
+        i = matches[0]
+        prev, row = rows[i-1], rows[i]
+        if (not _turn_break(prev, row) or not _is_lexical(prev["text"]) or not _is_lexical(row["text"])
+                or prev["end"] > at or prev["end"] in unsafe or at in unsafe or i in qa_answers
+                or _is_question(_speech(prev)) or _needs_reply(_speech(prev))
+                or not _SENTENCE_END.search(prev["text"]) or _qualifies(_speech(row))
+                or CAUSAL_RESULT_START_REGEX.search(_speech(row))
+                or ANSWER_CONTINUATION_START_REGEX.search(_speech(row))):
+            raise PlanDraftError(f"INVALID_TURN_BREAK: 原片 {raw:g} 秒会切开话轮、词语或有关联的问答。")
+        boundaries.add(i)
     groups: list[list[int]] = []
     for i, row in enumerate(rows):
         if not _is_lexical(row["text"]):
@@ -2079,7 +2175,7 @@ def _story_units(
                 gap < 0 or prev["end"] in unsafe or row["start"] in unsafe or _joins_sentence(prev, row)
                 or (gap <= 8 and (i in qa_answers or _needs_reply(prev_text)
                     or (_is_question(prev_text) and _is_question(text))
-                    or _qualifies(text) or _contextual_lead(text)))
+                    or _qualifies(text) or (i not in boundaries and _contextual_lead(text))))
                 or (marked_turns and not _turn_break(prev, row)
                     and prev["end"] - rows[groups[-1][0]]["start"] < 60)
             )
@@ -2296,7 +2392,7 @@ def _build_option(rows: list[dict[str, Any]], units: list[dict[str, Any]], indic
 def suggest_dual_structural_options(
     research: dict[str, Any], *, target_duration_sec: float | None = None, max_narration_ratio: float = 0.35,
     goal: str | None = None, source_words: list[dict[str, Any]] | None = None,
-    anchor_seconds: list[float] | None = None,
+    anchor_seconds: list[float] | None = None, break_before_seconds: list[float] | None = None,
 ) -> dict[str, Any]:
     """在完整语句、话轮和时长约束内提出两种编排，保留证据和不确定性。"""
     rows = _normalize_transcript_rows(research)
@@ -2305,7 +2401,7 @@ def suggest_dual_structural_options(
     target = _target(target_duration_sec)
     graph = build_deep_narrative_graph(research)
     words = _lexical_words(research, source_words)
-    units = _story_units(rows, graph, words, research, goal)
+    units = _story_units(rows, graph, words, research, goal, breaks=break_before_seconds)
     budget = target or min(210.0, _available_seconds(rows))
     marks = _anchor_units(rows, units, anchor_seconds)
     a = _plan_units(units, budget, alternative=False, required=tuple(marks))
@@ -2322,6 +2418,8 @@ def suggest_dual_structural_options(
         "goal": goal, "anchor_seconds": list(dict.fromkeys(anchor_seconds or [])),
         "needs_topic_review": True, "automatic_translation": False, "options": {},
     }
+    if break_before_seconds:
+        doc["topic_check"]["break_before_seconds"] = list(dict.fromkeys(break_before_seconds))
     for opt, indices in zip(doc["options"], (a, b)):
         selected_terms = set().union(*(units[i]["terms"] for i in indices))
         checks = []

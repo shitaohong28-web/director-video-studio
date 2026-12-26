@@ -602,20 +602,31 @@ def trace_master_time(mapping, master_time, *, domain="MASTER"):
 DOMAIN_ORDER = ("MASTER", "PROGRAM", "POOL", "RAW", "SOURCE")
 
 
-def _forward_step(mapping, current_domain, stream, time, asset_hash=None):
-    """从父域正向推导子域时间坐标（RAW -> POOL -> PROGRAM -> MASTER），仅基于已声明/有证据边。"""
-    order_idx = DOMAIN_ORDER.index(current_domain)
-    if order_idx == 0:
-        return []
-    child_domain = DOMAIN_ORDER[order_idx - 1]
-    edges = mapping.get("edges", {}).get(child_domain, [])
+def _query_evidence(edge):
+    # Do not copy private locations, complete PTS arrays or a transcript into a CLI result.
+    proof = edge.get("evidence") or {}
+    return {"evidence_scope": edge.get("evidence_scope"),
+            "evidence_sha256": _hash(proof.get("sha256")),
+            "uncertainty_seconds": edge.get("uncertainty_seconds"),
+            "parent_sha256": edge["parent"]["sha256"],
+            "parent_interval": edge["parent"]["interval"],
+            "parent_time_base": edge["parent"]["time_base"],
+            "output_interval": edge["output"]["interval"]}
+
+
+def _forward_step(mapping, current_domain, stream, time, asset_hash=None, *, to_domain="MASTER"):
+    """Follow actual parent edges. Prepared inserts may go straight from SOURCE to PROGRAM."""
+    children = DOMAIN_ORDER[DOMAIN_ORDER.index(to_domain):DOMAIN_ORDER.index(current_domain)]
+    groups = mapping.get("edges", {})
     matches = []
-    for edge in edges:
-        if edge.get("status") == "UNKNOWN":
+    for child_domain, edge in ((child, e) for child in children for e in groups.get(child, [])):
+        if edge.get("status") not in {"DECLARED", "EVIDENCE_REFERENCED"}:
             continue
         parent = edge.get("parent") or {}
         output = edge.get("output") or {}
-        if parent.get("domain") != current_domain or parent.get("stream") != stream:
+        if (parent.get("domain") != current_domain or parent.get("stream") != stream
+                or output.get("domain") != child_domain or output.get("stream") != stream
+                or not _hash(parent.get("sha256")) or not _hash(output.get("sha256"))):
             continue
         if not _matches(parent, stream, time, asset_hash):
             continue
@@ -643,26 +654,27 @@ def _forward_step(mapping, current_domain, stream, time, asset_hash=None):
             base = _optional_number(parent.get("time_base"))
             start_pts = tr.get("source_start_pts", 0)
             if fps and fps > 0 and base and base > 0 and pts_list:
-                # 找到父时间最接近且落在帧宽内的选帧下标（可能出现定格重复帧或多帧命中）
-                frame_dur = Fraction(1, 1) / fps
+                # A clock tick need not equal the source or output frame duration.
+                # Only an observed source PTS is evidence. Keep every use (including slow motion).
+                if len(pts_list) != (out_end - out_start) * fps:
+                    continue
                 for idx, pts in enumerate(pts_list):
-                    src_t = (pts - start_pts) * base
-                    if abs(src_t - time) <= max(base, frame_dur / 2):
+                    if (pts - start_pts) * base == time:
                         cand = out_start + Fraction(idx, 1) / fps
                         if out_start <= cand < out_end:
-                            extra = {"frame_index": idx, "effect": tr.get("effect")}
+                            extra = {"frame_index": idx, "source_pts": pts, "effect": tr.get("effect")}
                             if tr.get("effect") == "dissolve":
                                 weight = Fraction(idx + 1, len(pts_list) + 1)
                                 extra["blend_weight"] = str(weight if tr.get("input_index") else 1 - weight)
                             mapped_times.append((cand, extra))
-                            if tr.get("effect") != "freeze":
-                                break
+
         for cand_time, extra in mapped_times:
             # 若在 PROGRAM 域有视频 BROLL 覆盖了主轨该时刻，标记视频被 B-roll 替换（音频仍保留主轨）
             occluded_by = None
             if child_domain == "PROGRAM" and stream == "video" and edge.get("role") == "primary":
-                for other in edges:
-                    if other.get("role") in {"BROLL", "TRANSITION"} and _matches(other["output"], "video", cand_time, None):
+                for other in groups[child_domain]:
+                    if (other.get("role") in {"BROLL", "TRANSITION"}
+                            and _matches(other["output"], "video", cand_time, output["sha256"])):
                         occluded_by = {"id": other.get("id"), "role": other.get("role")}
                         break
             matches.append({
@@ -675,6 +687,7 @@ def _forward_step(mapping, current_domain, stream, time, asset_hash=None):
                 "child_sha256": output.get("sha256"),
                 "transform_kind": kind,
                 "occluded_by": occluded_by,
+                **_query_evidence(edge),
                 **extra,
             })
     return matches
@@ -715,6 +728,8 @@ def query_time_mapping_reverse(mapping, time_seconds, *, from_domain="MASTER", t
                 "transform": node.get("transform", {}).get("kind"),
                 "time_seconds": str(p_t),
                 "blend_weight": node.get("blend_weight"),
+                "source_pts": node.get("source_pts"),
+                **_query_evidence(node),
             }
             if p_dom == to_domain:
                 leaves.append({"status": node.get("status"), "domain": p_dom, "time_seconds": str(p_t), "sha256": parent.get("sha256"), "path": [step]})
@@ -756,7 +771,7 @@ def query_time_mapping_forward(mapping, time_seconds, *, from_domain="RAW", to_d
     t = _number(time_seconds)
 
     def walk(dom, cur_t, cur_hash):
-        steps = _forward_step(mapping, dom, stream, cur_t, cur_hash)
+        steps = _forward_step(mapping, dom, stream, cur_t, cur_hash, to_domain=to_domain)
         if not steps:
             return [{
                 "status": "UNKNOWN",
@@ -780,24 +795,31 @@ def query_time_mapping_forward(mapping, time_seconds, *, from_domain="RAW", to_d
                 })
             else:
                 for item in walk(nxt_dom, nxt_t, st.get("child_sha256")):
+                    if st.get("occluded_by") and item["status"] != "UNKNOWN":
+                        item = {**item, "status": "OCCLUDED_BY_OVERLAY", "occluded_by": st["occluded_by"]}
                     leaves.append({**item, "path": [st, *item["path"]]})
         return leaves
 
     results = walk(from_domain, t, asset_hash)
-    resolved = [r for r in results if r.get("status") not in ("UNKNOWN", None)]
+    visible = any(r.get("status") in ("DECLARED", "EVIDENCE_REFERENCED") for r in results)
+    covered = any(r.get("status") == "OCCLUDED_BY_OVERLAY" for r in results)
     return {
         "direction": "FORWARD",
         "stream": stream,
         "from_domain": from_domain,
         "to_domain": to_domain,
         "query_time_seconds": str(t),
-        "status": "RESOLVED" if resolved else "UNKNOWN",
+        "status": "RESOLVED" if visible else ("OCCLUDED_BY_OVERLAY" if covered else "UNKNOWN"),
         "matches": results,
     }
 
 
 def query_time_mapping(mapping, time_seconds, *, from_domain, to_domain, stream="video", asset_hash=None):
     """统一四层双向查询入口（RAW <-> POOL <-> PROGRAM <-> MASTER）。"""
+    if from_domain not in DOMAIN_ORDER or to_domain not in DOMAIN_ORDER or stream not in STREAMS:
+        raise ValueError("invalid mapping domain or stream")
+    if asset_hash is not None and not _hash(asset_hash):
+        raise ValueError("invalid asset SHA256")
     if from_domain == to_domain:
         t = _number(time_seconds)
         return {

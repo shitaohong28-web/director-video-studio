@@ -51,7 +51,7 @@ def validate_measurements(measured, runs, count, fps):
 
 def bound_inputs(source, movie):
     from media import read, sha
-    from studio_material_preview import captions, timeline
+    from studio_material_preview import captions, timeline, verify_join_scan
     import plan_drafter
     import video_workflow as wf
 
@@ -80,6 +80,9 @@ def bound_inputs(source, movie):
             or measured["preview_clock"]["grid"]["status"] != "PASS"
             or sub.read_text("utf-8-sig") != captions(plan, count / fps)):
         raise ValueError("预览时间轴或字幕内容与草稿不符。")
+    verify_join_scan(measured.get("join_scan"), runs, fps, count)
+    from studio_material_preview import verify_preview_pixels
+    verify_preview_pixels(measured, plan, candidate, fps, count)
     audio_status = validate_measurements(measured, runs, count, fps)
     # The registered timed transcript is an input. It is not a fresh ASR measurement.
     rows = plan_drafter._normalize_transcript_rows(script)
@@ -122,6 +125,138 @@ def bound_inputs(source, movie):
          "spec": {"in_sec": float(row["in_frame"] / fps), "out_sec": float(row["out_frame"] / fps)}}
         for i, row in enumerate(runs)]}
     return projection, facts
+
+
+def _read_preview_draft(path, expected):
+    from hashlib import sha256
+    raw = path.read_bytes()
+    if sha256(raw).hexdigest() != expected:
+        raise ValueError("Draft changed while checking the material review")
+    return json.loads(raw.decode("utf-8-sig"))
+
+
+def _material_digest(plan):
+    """Bind picture, dialogue and captions. Labels and cut measurements are annotations."""
+    from video_workflow import sha256_json
+    import copy
+    data = copy.deepcopy(plan)
+    for name in ("title", "goal", "story", "draft_provenance", "readiness", "research_hash",
+                 "structural_options", "patch_revision"):
+        data.pop(name, None)
+    for row in data["segments"]:
+        for name in ("purpose", "semantic_basis", "cut_why", "reason"):
+            row.pop(name, None)
+        evidence = row.get("evidence")
+        if isinstance(evidence, dict):
+            evidence.pop("cut_basis", None)
+            if not evidence:
+                row.pop("evidence")
+    return sha256_json(data)
+
+
+# Positive choices offered by the Director. An arbitrary comment in the same
+# question (for example, a missing-caption report) is never affirmative.
+MATERIAL_CHOICES = (
+    "已完整看听，双语字幕、画面和原声可用于本次隔离试剪",
+    "已完整看听，字幕、画面和原声可用于本次隔离试剪",
+    "I checked the whole preview, captions, picture and sound for this isolated test only.",
+)
+
+
+def _check_reply(d, event, facts, statement):
+    """Check the Director's captured, scoped reply. This is never a FINAL decision."""
+    item = event.get("observed_item") or {}
+    runtime = d.m.get("director_runtime") or {}
+    permissions = event.get("permissions") or {}
+    if (not d.is_local_test() or runtime.get("agent_id") != "/root" or not runtime.get("thread_id")
+            or event.get("source_thread_id") != runtime["thread_id"] or event.get("origin") != "human_user"
+            or not item.get("id") or item.get("id") != event.get("message_id")
+            or item.get("type") not in ("UserMessage", "userMessage")
+            or statement not in MATERIAL_CHOICES or statement != event.get("statement")
+            or permissions.get("material_approval", True) is not True
+            or not facts.get("candidate_sha256") or facts["candidate_sha256"] != event.get("sha256")
+            or not facts.get("draft_sha256") or facts["draft_sha256"] != event.get("plan_sha256")
+            or permissions.get("scope") != "isolated_test"
+            or permissions.get("distribute") is not False or permissions.get("final_approved") is not False):
+        raise ValueError("Material confirmation is not bound to this local preview and Director")
+    parts = item.get("content", [])
+    if len(parts) != 1 or parts[0].get("type") != "text":
+        raise ValueError("A single material response is required")
+    body = parts[0].get("text", "").strip()
+    start, end = "<send_user_message_question_reply>", "</send_user_message_question_reply>"
+    if not body.startswith(start) or not body.endswith(end):
+        raise ValueError("Missing material question reply")
+    replies = json.loads(body[len(start):-len(end)])
+    if (not isinstance(replies, list) or len(replies) != 1 or not isinstance(replies[0], dict)
+            or not replies[0].get("questionItemId") or replies[0].get("answer") != statement
+            or not all(event[k][:12] in replies[0].get("question", "") for k in ("sha256","plan_sha256"))):
+        raise ValueError("Material response does not match both preview identities")
+
+
+def bind_material_preview(d, plan, source, movie, confirmation, accepted_statement):
+    """Director-only bridge for an already confirmed, exact local audition.
+
+    The caller must obtain the user event and the accepted answer from the native
+    interaction. This verifies consistency. It never approves, edits or promotes a draft.
+    """
+    import director
+    from video_workflow import sha256_json
+    director.require_local_media_isolation()
+    _, facts = bound_inputs(source, movie)
+    draft = _read_preview_draft(attachments(movie)[2], facts["draft_sha256"])
+    _check_reply(d, confirmation, facts, accepted_statement)
+    signature = _material_digest(draft)
+    if (draft.get("draft_provenance", {}).get("material_preview_only") is not True
+            or plan.get("draft_provenance", {}).get("material_preview_only")
+            or plan.get("draft_provenance", {}).get("auditioned_material") is not True
+            or plan.get("story", {}).get("full_source_understood") is not True
+            or facts["source_sha256"] != plan.get("source_hash") or signature != _material_digest(plan)):
+        raise ValueError("Director must author a separate plan with identical auditioned material")
+    bound = {k:facts[k] for k in ("source_sha256","candidate_sha256","draft_sha256","preview_report_sha256")}
+    bound.update(material_sha256=signature, event_sha256=sha256_json(confirmation))
+    # Keep an independent commitment in the job manifest. Import persists
+    # it with the authored plan. A plan cannot replace it on validation.
+    d.m["material_audition"] = sha256_json(bound)
+    return {"origin":"human_user", "pass":True, "evidence":confirmation, "audition":bound}
+
+
+def requires_material_binding(d, plan):
+    """Keep ordinary historical listening notes separate from interactive auditions."""
+    provenance = plan.get("draft_provenance") or {}
+    preview = (plan.get("readiness") or {}).get("human_material_preview") or {}
+    if ("material_audition" in d.m or "audition" in preview or "auditioned_material" in provenance
+            or (("caption_layout" in plan or "caption_layout" in provenance)
+                and provenance.get("material_preview_only") is not True)):
+        return True
+    event = preview.get("evidence")
+    # These user interaction fields require the full registered binding even
+    # when a broken import omitted either digest. Never infer it from prose.
+    return isinstance(event, dict) and any(k in event for k in (
+        "observed_item", "source_thread_id", "message_id", "plan_sha256", "permissions"))
+
+
+def check_material_if_present(d, plan):
+    if requires_material_binding(d, plan):
+        verify_material_binding(d, plan)
+
+
+def verify_material_binding(d, plan):
+    """Reject a changed timeline on import and resume. No media reads here."""
+    from video_workflow import sha256_json
+    preview = (plan.get("readiness") or {}).get("human_material_preview") or {}
+    binding = preview.get("audition")
+    event = preview.get("evidence")
+    if (not isinstance(binding, dict) or not isinstance(event, dict)
+            or d.m.get("material_audition") != sha256_json(binding)
+            or (plan.get("draft_provenance") or {}).get("auditioned_material") is not True
+            or (plan.get("draft_provenance") or {}).get("material_preview_only")
+            or plan.get("story", {}).get("full_source_understood") is not True
+            or preview.get("origin") != "human_user" or preview.get("pass") is not True
+            or binding.get("source_sha256") != plan.get("source_hash")
+            or binding.get("material_sha256") != _material_digest(plan)
+            or binding.get("event_sha256") != sha256_json(event)):
+        raise ValueError("Material or its confirmation changed. A new audition is required")
+    _check_reply(d, event, binding, event.get("statement"))
 
 
 def caption_summary(cues, boundaries):

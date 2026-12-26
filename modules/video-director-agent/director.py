@@ -88,6 +88,11 @@ def require_local_media_isolation():
     return require_isolated()
 
 
+def research_reading_status(research):
+    # Timecode coverage from a file importer is not a Director's reading.
+    return None if (research.get("meta") or {}).get("origin") == "local_user_import" else True
+
+
 def normalize_url(raw):
     raw = raw.strip()
     # A local archive has no guaranteed public URL. Bind the exact bytes instead.
@@ -367,7 +372,7 @@ class Director:
                        "browser_verified": sum(c.get("browser_verified") is True for c in r.get("clips", [])),
                        "audio_verified": sum(c.get("audio_verified") is True for c in r.get("clips", [])),
                        "human_approved": sum(c.get("human_approved") is True for c in r.get("clips", [])),
-                       "full_transcript_understood": True, "full_audio_heard": None}
+                       "full_transcript_understood": research_reading_status(r), "full_audio_heard": None}
             return summary, [snap, report, self.job / "research/clips.json"], [{"kind": "existing_research", "path": str(selected)}]
         self.stage("research", {"source_url": self.m["source_url"], "origin_sha256": filehash(selected)}, execute)
         self.state("RESEARCH_READY", "已有研究已按同源身份导入；听音/批准保持独立")
@@ -708,6 +713,11 @@ class Director:
         if self.m.get("studio_task"):
             from studio_assets import validate_asset_plan
             return validate_asset_plan(self, plan)
+        from studio_preview_evidence import check_material_if_present
+        try:
+            check_material_if_present(self, plan)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            raise DirectorError("MATERIAL_REVIEW_MISMATCH: " + str(exc)) from exc
         errors = p0.validate_plan(plan)
         if errors:
             raise DirectorError("Plan 非法: " + "; ".join(errors))
@@ -1285,6 +1295,10 @@ class Director:
             job, plan, media, info, report["review_sha256"], result["total_frames"])
         report["frame_comparison"] = frame_check
         checks["source_picture"] = frame_check["status"]
+        if (plan.get("draft_provenance") or {}).get("auditioned_material") is True:
+            report["caption_pixels"] = interview_signals.measure_burned_captions(
+                job, plan, media, info, report["review_sha256"], result["total_frames"])
+            checks["caption_pixels"] = report["caption_pixels"]["status"]
         cut_audit_path = job / "qa/cut_audit.json"
         cut_audit_doc = read(cut_audit_path) if cut_audit_path.is_file() else None
         prev_auto_rev = None
@@ -1452,6 +1466,12 @@ class Director:
                 frame_check = report["frame_comparison"]
                 auto_rev = report["auto_review"]
                 markdown += f"\n原片画面对照已覆盖 {frame_check.get('compared_primary_frames',0)}/{result['total_frames']} 帧。自动初检为 {auto_rev['status']}。\n"
+                if "caption_pixels" in report:
+                    cap = report["caption_pixels"]
+                    markdown += f"已抽查 {len(cap['samples'])} 条字幕。{cap['scope']}\n"
+                    for row in cap["samples"]:
+                        if row["status"] != "PASS":
+                            markdown += f"- {row['cue']} 第 {row['frame']} 帧字形或描边不符，请核对烧录结果。\n"
                 if auto_rev["status"] == "REVIEW_ADVISORIES":
                     report["pending_human"].append("复听审片建议列出的时间段，并检查字幕可读性")
                 markdown += "\n\n## 剪口与字幕连续性\n\n"
@@ -1713,6 +1733,28 @@ class Director:
         self.delivery()
         return receipt
 
+    def _prepare_freeze_qa(self, approved, qa):
+        """Check the scope record and its merged form before creating a master."""
+        try:
+            state = p0.load_state(self.job)
+            q = p0.read_json(revision_tx.require_local(self.job.resolve(), p0.QA_NAME))
+            valid, reasons = p0.scoped_stop_decision(self.job, state, q)
+            if (not valid or state.get("dirty_scopes") != [] or q.get("plan_hash") != approved["plan_hash"]
+                    or q.get("mode") not in p0.VALID_QA_MODES or not q.get("checks")):
+                raise ValueError("missing or stale scoped QA " + str(reasons))
+            from workflow_orchestrator import _check_fields
+            checks, _ = _check_fields(qa["checks"])
+            q["checks"] = {**q["checks"], **checks}
+            q["human_qa"] = "PASS"
+            q["human_evidence"] = approved
+            q["metrics"]["visual_qa"] = "PASS"
+            valid, reasons = p0.scoped_stop_decision(self.job, state, q)
+            if not valid:
+                raise ValueError(str(reasons))
+            return q
+        except (KeyError, OSError, TypeError, AttributeError, ValueError, RuntimeError) as exc:
+            raise DirectorError("FINAL_FREEZE_BLOCKED: QA " + str(exc)) from exc
+
     def _freeze_approved(self, approved):
         if managed_marker(self.job):
             require_local_media_isolation()
@@ -1735,6 +1777,7 @@ class Director:
         plan = read(self.job / p0.PLAN_NAME)
         if filehash(review) != approved["review_sha256"] or digest(plan) != approved["plan_hash"]:
             raise DirectorError("批准后依赖已变化；需要重新审核")
+        q = self._prepare_freeze_qa(approved, qa)
         final = revision_tx.require_local(self.job.resolve(), "FINAL_MASTER.mp4")
         intent_path = revision_tx.require_local(self.job.resolve(), FREEZE_INTENT)
         require_write(self.job, final, intent_path, finalization=True)
@@ -1773,11 +1816,6 @@ class Director:
                     staged.unlink(missing_ok=True)
         if filehash(final) != approved["review_sha256"]:
             raise DirectorError("Final Freeze SHA256 不一致")
-        q = p0.read_json(self.job/p0.QA_NAME)
-        q["checks"] = dict(qa["checks"])
-        q["human_qa"] = "PASS"
-        q["human_evidence"] = approved
-        q["metrics"] = {"semantic_checks":0,"cut_checks":0,"subtitle_errors":0,"missing_assets":0,"audio_errors":0,"render_decode":"PASS","visual_qa":"PASS"}
         write(self.job/p0.QA_NAME,q)
         state = p0.load_state(self.job)
         state.setdefault("artifacts",{})["final_candidate"] = "REVIEW_MASTER.mp4"
@@ -1872,7 +1910,8 @@ class Director:
                     "",
                     f"具体版本：{token}",
                     "隔离试剪仅供看听，禁止生成 FINAL。" if self.is_local_test() else
-                    f"完整观看并确认后，用户批准原话：我已完整观看 {token}，批准生成 FINAL",
+                    f"完整观看并确认后，用户批准原话：我已完整观看 {token}，批准生成 FINAL"
+                    if self.m["state"] == "FINALIZED" else "候选身份只用于定位本版。",
                 ])
         elif review_stale:
             lines.extend([
@@ -1887,28 +1926,45 @@ class Director:
             ])
 
         # 四维状态分离面板（技术 / 阅读 / 看听与独立审查原判 / 批准）
-        dirty_scopes = list((state_doc or {}).get("dirty_scopes", []))
-        qa_checks = (qa_doc or {}).get("checks") if isinstance((qa_doc or {}).get("checks"), dict) else {}
-        auto_checks = (auto_qa or {}).get("checks") if isinstance((auto_qa or {}).get("checks"), dict) else {}
-        failed_or_pending = [
-            f"{k}={v}" for k, v in sorted({**auto_checks, **qa_checks}.items())
-            if v not in {"PASS", "NOT_REQUIRED"}
-        ]
-        if isinstance(qa_doc, dict):
-            _, qa_blockers = p0.scoped_stop_decision(self.job, state_doc or {"dirty_scopes": dirty_scopes}, qa_doc)
+        if self.m["state"] == "FINALIZED":
+            # Historical freeze journals hash this exact report. Never reinterpret them as a live gate.
+            dirty_scopes = list((state_doc or {}).get("dirty_scopes", []))
+            qa_checks = (qa_doc or {}).get("checks") if isinstance((qa_doc or {}).get("checks"), dict) else {}
+            auto_checks = (auto_qa or {}).get("checks") if isinstance((auto_qa or {}).get("checks"), dict) else {}
+            failed_or_pending = [
+                f"{k}={v}" for k, v in sorted({**auto_checks, **qa_checks}.items())
+                if v not in {"PASS", "NOT_REQUIRED"}
+            ]
+            if isinstance(qa_doc, dict):
+                _, qa_blockers = p0.scoped_stop_decision(self.job, state_doc or {"dirty_scopes": dirty_scopes}, qa_doc)
+            else:
+                qa_blockers = ["QA_MISSING"] if dirty_scopes else []
+            tech_status = (
+                "PASS"
+                if (not dirty_scopes and not failed_or_pending and not qa_blockers and (auto_qa or qa_doc))
+                else ("FAIL_OR_PENDING" if (dirty_scopes or failed_or_pending or qa_blockers) else "NOT_RUN")
+            )
+            route = (self.m.get("independent_review") or {}).get("delivery_state") or "NOT_RUN"
+            approved = self.m.get("approval") or {}
+            approval_status = ("ISOLATED_TEST_NO_FINAL" if self.is_local_test() else
+                               "APPROVED" if approved.get("origin") == "human_user" and approved.get("decision") == "approve"
+                               else "PENDING_HUMAN_APPROVAL")
         else:
-            qa_blockers = ["QA_MISSING"] if dirty_scopes else []
-        tech_status = (
-            "PASS"
-            if (not dirty_scopes and not failed_or_pending and not qa_blockers and (auto_qa or qa_doc))
-            else ("FAIL_OR_PENDING" if (dirty_scopes or failed_or_pending or qa_blockers) else "NOT_RUN")
-        )
+            audit, route, ready = self._delivery_panel(plan_hash, review_rec, state_doc, qa_doc, auto_qa, certified)
+            tech_status, dirty_scopes = audit["status"], audit["dirty_scopes"]
+            qa_blockers = audit["blockers"]
+            failed_or_pending = [f"{k}={v}" for k, v in sorted(audit["failed_or_pending"].items())]
+            approval_status = self._approval_status(review_rec, plan_hash, ready)
+            if ready and not self.is_local_test():
+                lines.append(f"完整观看并确认后，用户批准原话：我已完整观看 {token}，批准生成 FINAL")
+            elif review_rec and not ready:
+                lines.append(f"当前交付不可批准。审查状态 {route}。")
         research_res = ((self.m.get("stages") or {}).get("research") or {}).get("result") or {}
         text_understood = research_res.get("full_transcript_understood")
         audio_heard = research_res.get("full_audio_heard")
         ind = self.m.get("independent_review") or {}
         raw_verdict = ind.get("reviewer_verdict") or ind.get("verdict") or "NOT_RUN"
-        delivery_state = ind.get("delivery_state") or "NOT_RUN"
+        delivery_state = route
         hist_ind_note = ""
         if raw_verdict == "NOT_RUN":
             hist_reviews = self.m.get("historical_reviews") or []
@@ -1919,9 +1975,6 @@ class Director:
                     if h_verdict:
                         hist_ind_note = f" | 历史轮次保留: reviewer_verdict(原判)={h_verdict} (rev={hrow.get('plan_revision', '?')}, 不继承为当前通过)"
                         break
-        approval = self.m.get("approval")
-        approval_status = self._approval_status()
-
         lines.extend([
             "",
             "## 验收状态分离面板",
@@ -2005,12 +2058,36 @@ class Director:
             lines.extend(["", "本 Job 是自制工程素材的技术验收，不代表正式作品或人工批准。"])
         return ("\n".join(lines) + "\n").replace("\n", os.linesep).encode("utf-8")
 
-    def _approval_status(self):
+    def _delivery_panel(self, plan_hash, record, state, delta, auto, certified, *, sealed_only=False):
+        from studio_pipeline import candidate_qa, review_status, HUMAN_ROUTES
+        audit = candidate_qa(self, plan_hash, record, state, delta, auto)
+        if sealed_only:
+            return audit, "NOT_REVALIDATED", False
+        if record and not certified:
+            audit["status"] = "FAIL_OR_PENDING"
+            audit["blockers"].append("CANDIDATE_CERTIFICATION_MISSING")
+        route = review_status(self) if certified else "NOT_READY"
+        if route == "TECHNICAL_BLOCKED" and route not in audit["blockers"]:
+            audit["status"] = "FAIL_OR_PENDING"
+            audit["blockers"].append(route)
+        ready = (self.m["state"] == "WAITING_HUMAN_REVIEW" and certified
+                 and audit["status"] == "PASS" and route in HUMAN_ROUTES)
+        return audit, route, ready
+
+    def _approval_status(self, review, plan_hash, verified):
         if self.is_local_test():
             return "ISOLATED_TEST_NO_FINAL"
         approval = self.m.get("approval")
-        if isinstance(approval, dict) and approval.get("decision") == "approve" and approval.get("origin") == "human_user":
-            return "APPROVED"
+        if (verified and review and isinstance(approval, dict) and approval.get("decision") == "approve"
+                and approval.get("origin") == "human_user" and approval.get("watched_full") is True
+                and approval.get("review_sha256") == review["sha256"]
+                and approval.get("plan_hash") == plan_hash):
+            from studio_pipeline import verify_human_event
+            try:
+                verify_human_event(self, approval)
+                return "APPROVED"
+            except (OSError, ValueError, AttributeError, KeyError, TypeError, RuntimeError):
+                pass
         return "PENDING_HUMAN_APPROVAL"
 
     def delivery_manifest(self, *, verify_sealed_receipt_only=False):
@@ -2029,9 +2106,14 @@ class Director:
         except Exception:
             state_doc = None
         qa_path = self.job / p0.QA_NAME
-        qa_doc = read(qa_path) if qa_path.is_file() else None
+        def report_or_none(path):
+            try:
+                return read(path) if path.is_file() else None
+            except (OSError, ValueError):
+                return None
+        qa_doc = report_or_none(qa_path)
         auto_qa_path = self.job / "qa/automated.json"
-        auto_qa = read(auto_qa_path) if auto_qa_path.is_file() else None
+        auto_qa = report_or_none(auto_qa_path)
 
         review_info = copy.deepcopy(self.m.get("review")) if isinstance(self.m.get("review"), dict) else None
         candidate = self._bound_review_path(review_info, plan_hash)
@@ -2083,25 +2165,15 @@ class Director:
                 f"I watched all of {candidate_token} and approve FINAL",
             ]
 
-        dirty_scopes = list((state_doc or {}).get("dirty_scopes", []))
-        qa_checks = (qa_doc or {}).get("checks") if isinstance((qa_doc or {}).get("checks"), dict) else {}
-        auto_checks = (auto_qa or {}).get("checks") if isinstance((auto_qa or {}).get("checks"), dict) else {}
-        merged_checks = {**auto_checks, **qa_checks}
-        failed_or_pending = {k: v for k, v in sorted(merged_checks.items()) if v not in {"PASS", "NOT_REQUIRED"}}
-        qa_blockers = (
-            p0.scoped_stop_decision(self.job, state_doc or {"dirty_scopes": dirty_scopes}, qa_doc)[1]
-            if isinstance(qa_doc, dict)
-            else (["QA_MISSING"] if dirty_scopes else [])
-        )
-        tech_status = (
-            "PASS"
-            if (not dirty_scopes and not failed_or_pending and not qa_blockers and (auto_qa or qa_doc))
-            else ("FAIL_OR_PENDING" if (dirty_scopes or failed_or_pending or qa_blockers) else "NOT_RUN")
-        )
+        audit, route, ready = self._delivery_panel(plan_hash, review_info, state_doc, qa_doc, auto_qa, certified,
+                                                   sealed_only=cert_status == "SEALED_BYTES_ONLY")
+        if not ready:
+            approval_phrases = []
         research_res = ((self.m.get("stages") or {}).get("research") or {}).get("result") or {}
         ind = self.m.get("independent_review") or {}
         approval = self.m.get("approval")
-        approval_status = self._approval_status()
+        approval_status = self._approval_status(review_info, plan_hash, ready or
+                                                (certified and self.m["state"] == "FINALIZED"))
 
         subtitle_audit = None
         if isinstance(plan_doc, dict):
@@ -2169,7 +2241,7 @@ class Director:
                 stale_delivery_detected = True
         if self.m["state"] == "FINALIZED":
             delivery_status = "FINALIZED"
-        elif certified and review_info and not dirty_scopes and self.m["state"] == "WAITING_HUMAN_REVIEW":
+        elif ready:
             delivery_status = "READY_FOR_HUMAN_REVIEW"
         else:
             delivery_status = "NOT_READY"
@@ -2191,12 +2263,7 @@ class Director:
             "historical_deliveries": p0._list_historical_deliveries(self.job),
             "historical_reviews": copy.deepcopy(self.m.get("historical_reviews") or []),
             "dimensions": {
-                "technical_qa": {
-                    "status": tech_status,
-                    "dirty_scopes": dirty_scopes,
-                    "failed_or_pending": failed_or_pending,
-                    "blockers": qa_blockers,
-                },
+                "technical_qa": audit,
                 "text_evidence": {
                     "full_transcript_understood": research_res.get("full_transcript_understood"),
                     "creative_contract_bound": bool(self.m.get("cinematic_intelligence")),
@@ -2204,12 +2271,13 @@ class Director:
                 "perception_and_independent_review": {
                     "full_audio_heard": research_res.get("full_audio_heard"),
                     "continuous_audiovisual_viewing": "HUMAN_REQUIRED",
-                    "delivery_state": ind.get("delivery_state") or "NOT_RUN",
+                    "delivery_state": route,
+                    "recorded_delivery_state": ind.get("delivery_state") or "NOT_RUN",
                     "reviewer_verdict": ind.get("reviewer_verdict") or ind.get("verdict") or "NOT_RUN",
                 },
                 "human_approval": {
                     "status": approval_status,
-                    "approved_at": approval.get("at") if isinstance(approval, dict) else None,
+                    "approved_at": approval.get("at") if approval_status == "APPROVED" else None,
                 },
             },
             "subtitle_audit": subtitle_audit,
@@ -2281,6 +2349,19 @@ class Director:
         checks["dirty_scopes_clear"] = not bool(state_doc.get("dirty_scopes"))
         if not checks["dirty_scopes_clear"]:
             blockers.append("DIRTY_SCOPES_OPEN:" + ",".join(state_doc.get("dirty_scopes", [])))
+
+        if not blockers:
+            from studio_pipeline import candidate_qa, review_status, HUMAN_ROUTES
+            try:
+                delta, auto = self.job / p0.QA_NAME, self.job / "qa/automated.json"
+                qa = candidate_qa(self, plan_hash, review, state_doc,
+                                  read(delta) if delta.is_file() else None, read(auto))
+                checks["current_qa"] = qa["status"] == "PASS"
+                checks["human_route"] = review_status(self) in HUMAN_ROUTES
+            except (OSError, ValueError, RuntimeError):
+                checks["current_qa"] = False
+            if not checks["current_qa"] or not checks.get("human_route"):
+                blockers.append("REVIEW_GATE_NOT_READY")
 
         return {
             "eligible": not blockers,
@@ -2408,7 +2489,10 @@ class Director:
             return {'kind':'LOCAL_REVIEW_BLOCKED','reason':str(reason),'automatic_render':False,
                     'executable_now':False,'independent_review_completed':False}
         try:
-            path = self._bound_review_path(review, digest(read(plan)))
+            from studio_preview_evidence import check_material_if_present
+            authored = read(plan)
+            check_material_if_present(self, authored)
+            path = self._bound_review_path(review, digest(authored))
             if (not path or filehash(path) != review['sha256']
                     or independent.get('media_sha256') != review['sha256']
                     or not independent.get('workflow') or action.get('workflow') != independent['workflow']
@@ -2456,7 +2540,22 @@ class Director:
         result = self.require_candidate_certification(path,read_only=True)
         if result.get('status')!='PASS':
             return blocked('CURRENT_CERTIFICATION_UNAVAILABLE')
+        if action.get("kind") == "HUMAN_REVIEW" and not self._current_human_action(review, independent):
+            return blocked("REVIEW_REVALIDATION_REQUIRED")
         return action
+
+    def _current_human_action(self, review, independent):
+        """Use the same live eligibility checks on every already-issued human route."""
+        action = self.m["next_action"]
+        try:
+            _, route, ready = self._delivery_panel(
+                digest(read(self.job / p0.PLAN_NAME)), review, p0.load_state(self.job),
+                read(self.job / p0.QA_NAME), read(self.job / "qa/automated.json"), True)
+            return (ready and action.get("kind") == "HUMAN_REVIEW" and action.get("delivery_state") == route
+                    and action.get("workflow") == independent["workflow"]
+                    and action.get("report") == independent["report"] and action.get("review") == review)
+        except (KeyError, ValueError, OSError, TypeError, AttributeError, RuntimeError):
+            return False
 
     def _resume(self, research=None):
         p0.require_no_pending_patch_recovery(self.job)
@@ -2507,8 +2606,13 @@ class Director:
                     from workflow_orchestrator import reviewer_module
                     proof=reviewer_module().independent_review_evidence(independent["workflow"])
                     if proof["status"]=="INDEPENDENT_REVIEW_COMPLETE":
-                        # Recheck sealed dependencies, without rerendering or decoding.
-                        return self.m["next_action"]
+                        action = self.m["next_action"]
+                        if independent.get("delivery_state") == action.get("kind") == "TECHNICAL_BLOCKED":
+                            return action
+                        if self._current_human_action(review, independent):
+                            return action
+                        return {"kind":"REVIEW_REVALIDATION_REQUIRED","executable_now":False,
+                                "automatic_render":False,"workflow":independent["workflow"]}
                     # Unverified review is a dispatch problem, never a reason to
                     # replay completed research/render/QA for the same candidate.
                     workflow=reviewer_module().handoff(self.job,allow_revisions=True)
@@ -2615,6 +2719,14 @@ def parser():
         s.add_argument('--selection', help='JSON subject/topic and optional explicit native-user repeat authorization')
     for action in ("resume","status","finalize","transcribe","doctor"):
         s=sub.add_parser(action);s.add_argument("--job",required=True)
+    from time_mapping import DOMAIN_ORDER
+    s=sub.add_parser("trace-time", help="只读查询分块审片版的画面和声音来源")
+    s.add_argument("--job", required=True)
+    s.add_argument("--at", action="append", required=True, help="整数、小数或分数秒，可重复")
+    s.add_argument("--from-domain", choices=DOMAIN_ORDER, default="MASTER")
+    s.add_argument("--to-domain", choices=DOMAIN_ORDER, default="RAW")
+    s.add_argument("--stream", choices=("both", "video", "audio"), default="both")
+    s.add_argument("--asset-sha256")
     s=sub.add_parser("recover-patch");s.add_argument("--job",required=True);s.add_argument("--strategy",choices=("verify-only","restore-last-consistent"),default="verify-only")
     s=sub.add_parser("draft-plan");s.add_argument("--job",required=True);s.add_argument("--brief",required=True);s.add_argument("--out",required=True)
     s=sub.add_parser("verify-approval");s.add_argument("--job",required=True);s.add_argument("--file",required=True);s.add_argument("--user-text")
@@ -2635,6 +2747,13 @@ def main():
     job=None
     managed=False
     try:
+        if args.action == 'trace-time':
+            # Keep failures outside the mutable action/last_error path, even for managed jobs.
+            from sync_inventory import trace_job_time
+            result = trace_job_time(resolve_job(args.job), args.at, from_domain=args.from_domain,
+                                    to_domain=args.to_domain, stream=args.stream, asset_hash=args.asset_sha256)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
         if args.action == 'history-index':
             from topic_guard import refresh_index
             from work_index import index_path, load_records
@@ -2739,8 +2858,12 @@ def main():
         if not isinstance(e, AsrRecoveryBlocked) and args.action not in {"consume-revision","creative-decisions"} and not managed and job and (job/"job_manifest.json").is_file():
             try:
                 with lock(job):
-                    d=Director(job)
-                    if d.m["state"]!="FINALIZED" and not p0.load_state(job).get("final_master_frozen"):
+                    snapshot = read(job / "job_manifest.json")
+                    issued_local = (args.action in {"run", "resume"} and is_local_test_manifest(snapshot)
+                                    and snapshot.get("state") == "WAITING_HUMAN_REVIEW")
+                    if (not issued_local and snapshot.get("state") != "FINALIZED"
+                            and not p0.load_state(job).get("final_master_frozen")):
+                        d=Director(job)
                         d.m["last_error"]={"at":now(),"type":type(e).__name__,"message":str(e)}
                         if isinstance(e, ResourceBusy):
                             d.m["next_action"]={"kind":"RESOURCE_WAIT","reason":str(e)};d.save()

@@ -648,12 +648,12 @@ def _load_user_transcript(path: Path, *, metadata=None) -> list[dict[str, Any]]:
     return out
 
 
-def _structure_proposal(research, out, topic, target, requested, anchors=None):
+def _structure_proposal(research, out, topic, target, requested, anchors=None, breaks=None):
     if any(row.get("timing_basis") == "estimated" for row in research["transcript"]["segments"]):
         return {"status": "TIMECODES_REQUIRED", "reason": "部分时间由字数估算，仅供阅读。请补齐原片时间后再选段。"}
     try:
         options = plan_drafter.suggest_dual_structural_options(
-            research, target_duration_sec=target, goal=topic, anchor_seconds=anchors)
+            research, target_duration_sec=target, goal=topic, anchor_seconds=anchors, break_before_seconds=breaks)
     except plan_drafter.PlanDraftError as exc:
         if str(exc).startswith(("NARRATIVE_TOO_SHORT", "NARRATIVE_INSUFFICIENT", "STRUCTURAL_OPTIONS_NOT_DISTINCT")):
             return {"status": "MORE_MATERIAL_REQUIRED", "reason": str(exc)}
@@ -688,6 +688,7 @@ def run_import_interview(
     target_duration_sec: float | None = None,
     option: str | None = None,
     anchor_seconds: list[float] | None = None,
+    break_before_seconds: list[float] | None = None,
 ) -> dict[str, Any]:
     """把用户自己的本地访谈字幕/转录（.srt/.json/.txt）与可选本地视频导入标准 Director Job 并完成叙事分析。"""
     out = out_dir.expanduser().resolve()
@@ -735,7 +736,7 @@ def run_import_interview(
         "transcript": {"segments": segs, **metadata},
         "offline_local_only": True,
     }
-    proposals = _structure_proposal(research_doc, out, topic, target_duration_sec, option, anchor_seconds)
+    proposals = _structure_proposal(research_doc, out, topic, target_duration_sec, option, anchor_seconds, break_before_seconds)
     # Reject unusable marks before reserving a job directory or recording a topic.
     out.mkdir(parents=True, exist_ok=True)
     jobs_root = out / "jobs"
@@ -930,6 +931,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--target-duration", type=float, help="希望保留的原声秒数，例如 210")
     p_imp.add_argument("--anchor-second", type=float, action="append",
                        help="关键原声所在的原片秒数，可重复。两版均保留完整语境，首个标记优先用于 B 开篇")
+    p_imp.add_argument("--break-before-second", type=float, action="append",
+                       help="指定新话题第一句在原片的起始秒数，允许在这里分组。不可拆词或拆开问答")
     p_imp.add_argument("--option", choices=("A", "B"), help="选择 A 顺叙或 B 重组，仅供草案")
     p_imp.add_argument("--media", help="可选：本地原始访谈视频路径（仅只读摘要登记）")
 
@@ -988,6 +991,7 @@ def main(argv: list[str] | None = None) -> int:
                 topic=args.topic,
                 media_path=Path(args.media) if args.media else None,
                 target_duration_sec=args.target_duration, option=args.option, anchor_seconds=args.anchor_second,
+                break_before_seconds=args.break_before_second,
             )
             _print_human_summary("import-interview", res)
             return int(res.get("exit_code", EXIT_OK))

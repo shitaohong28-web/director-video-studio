@@ -60,7 +60,9 @@ def checklist(plan, report):
              "text":c["text"]} for c in plan["entities"] if c["type"]=="SUBTITLE"]
     cues.sort(key=lambda c:c["start"])
     indexed = {c["id"]:c for c in cues}
-    audit = audit_subtitles(None,plan,max_units_per_line=18, fps=float(fps))
+    settings = (plan.get("chunk_cache") or {}).get("render_settings") or {}
+    wide = settings.get("width",0) > 0 and settings["width"]*9 == settings.get("height",0)*16
+    audit = audit_subtitles(None,plan,max_units_per_line=24 if plan.get("caption_layout")=="zh_above_en_v1" else 19 if wide else 18, fps=float(fps))
     if audit["error_count"]:
         raise ValueError("字幕时间、文字或对话审计失败。")
     checks = []
@@ -70,6 +72,9 @@ def checklist(plan, report):
     for run in report["runs"][1:]:
         add(run["program_frame"]/fps, "cut", "原片跳剪",
             f"接至原片第 {float(run['in_frame']/fps):.2f} 秒，核对问答、画面和气口。")
+    for issue in (metrics.get("join_scan") or {}).get("advisories", []):
+        if issue.get("code") == "RAPID_CHANGE":
+            add(issue["start_frame"]/fps, "cut", "画面变化较快", "请核对这是动作还是短促换镜，尤其注意剪口两侧。")
     names = {"SUBTITLE_LINE_COUNT_EXCEEDED":"字幕行数", "SUBTITLE_LINE_WIDTH_EXCEEDED":"字幕宽度",
              "SUBTITLE_CPS_EXCEEDED":"阅读速度", "SUBTITLE_CROSSES_CUT_BOUNDARY":"跨剪口字幕"}
     for warning in audit["warnings"]:
@@ -132,13 +137,13 @@ time{color:#006453;font-family:monospace}#help{font-size:14px;color:#994713}code
 <main><section><h1>先完整看一遍，再复查剪口</h1>
 <p>点击右侧时间点，从前两秒开始回放。字幕来自登记的转录，请核对原声与画面。</p>
 <div class="frame"><video id="player" controls preload="none" playsinline src="preview.mp4"></video>
-<div id="caption">播放时显示字幕</div></div>
+<div id="caption">播放时显示对白文本</div></div>
 <div class="row"><button type="button" id="back">回看 5 秒</button>
 <label>速度 <select id="speed"><option value="1">正常</option><option value=".75">0.75×</option><option value=".5">0.5×</option></select></label>
-<button type="button" id="sub">隐藏字幕</button></div>
+<button type="button" id="sub">隐藏下方文本</button></div>
 <p id="help" role="status"></p>
 <p id="stats"></p><small>画面只比较上部区域。声音只检查所列样本。口型、听写和语义仍需本人确认。未自动批准或发布。</small>
-<p><small>播放器不可用时，请打开同目录的 preview.mp4 并载入 preview.srt。报告记录的媒体 SHA256</small><br><code id="sha"></code></p>
+<p><small>字幕已压入画面，可直接打开同目录的 preview.mp4。下方文本可单独隐藏。报告记录的媒体 SHA256</small><br><code id="sha"></code></p>
 </section><aside><h2>建议复查 <small id="count"></small></h2><nav aria-label="筛选检查项" id="filters"></nav><div id="list"></div></aside></main>
 <script id="viewData" type="application/json">__VIEW_DATA__</script>
 <script>
@@ -150,8 +155,8 @@ el("stats").textContent = "画面对照 "+data.frames+" / "+data.total+" 帧　�
 const format = t => Math.floor(t/60).toString().padStart(2,"0")+":"+(Math.floor(t)%60).toString().padStart(2,"0")+"."+Math.floor(t*10)%10;
 function showSubs(){
  const t=video.currentTime;
- const line=data.cues.find(c => c.start<=t && t<c.end);
- el("caption").textContent=line ? line.text : "";
+ const lines=data.cues.filter(c => c.start<=t && t<c.end);
+ el("caption").textContent=lines.map(c=>c.text).join("\\n");
 }
 let timer;
 function show(){showSubs(); if(!video.paused&&!video.ended) timer=requestAnimationFrame(show)}
@@ -185,6 +190,6 @@ for(const [key,title] of [["all","全部"],["cut","剪口"],["text","字幕"],["
  b.onclick=()=>list(key);el("filters").appendChild(b);
 }
 el("speed").onchange=()=>video.playbackRate=Number(el("speed").value);
-el("sub").onclick=()=>{const c=el("caption");c.hidden=!c.hidden;el("sub").textContent=c.hidden?"显示字幕":"隐藏字幕"};
+el("sub").onclick=()=>{const c=el("caption");c.hidden=!c.hidden;el("sub").textContent=c.hidden?"显示下方文本":"隐藏下方文本"};
 el("back").onclick=()=>jump(video.currentTime-5);list("all");
 </script></body></html>"""

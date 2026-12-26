@@ -70,6 +70,13 @@ def captions(plan, duration):
         cues.append((start, end, text))
     if not cues:
         raise ValueError("缺少可供试看的字幕。")
+    if plan.get("caption_layout") == "zh_above_en_v1":
+        pairs = {}
+        for a,b,t in cues:
+            pairs.setdefault((a,b),[]).append(t)
+        if any(len(group)!=2 for group in pairs.values()):
+            raise ValueError("双语字幕需要成对且同起同止。")
+        cues = [(a,b,"\n".join(lines)) for (a,b),lines in pairs.items()]
     return "\n".join(f"{i}\n{_stamp(a)} --> {_stamp(b)}\n{t}\n"
                      for i, (a, b, t) in enumerate(sorted(cues), 1))
 
@@ -79,13 +86,13 @@ def _run(cmd, cwd, timeout):
         return subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, cwd=cwd, timeout=timeout)
     except subprocess.CalledProcessError as exc:
-        raise ValueError("素材预览失败，请检查独立版 FFmpeg 是否支持 H.264、AAC 和 mov_text。"
+        raise ValueError("素材预览失败，请检查独立版 FFmpeg 是否支持 H.264、AAC 和 libass 字幕烧录。"
                          + exc.stderr.decode("utf-8", "replace")[-400:]) from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("预览超时，请缩短目标时长或减少剪口后重试。") from exc
 
 
-def _encode(source, fps, runs, caption, video, temp):
+def _encode(source, fps, runs, video, temp):
     # Seek each retained interval independently so a flashback does not buffer the
     # entire preceding interview in RAM. All paths are argv items, never filter text.
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror", "-nostdin", "-n",
@@ -106,14 +113,13 @@ def _encode(source, fps, runs, caption, video, temp):
         graph.append(f"[{i}:a]aresample=48000,atrim=end_sample={row['samples']},asetpts=N/SR/TB[a{i}]")
     n = len(runs)
     graph.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,"
-                 f"settb=expr={fps.denominator}/{fps.numerator},setpts=N[video]")
+                 f"settb=expr={fps.denominator}/{fps.numerator},setpts=N,ass=screen.ass[video]")
     graph.append("".join(f"[a{i}]" for i in range(n))
                  + f"concat=n={n}:v=0:a=1,asetpts=N/SR/TB[audio]")
-    cmd.extend(["-i", str(caption), "-filter_complex", ";".join(graph), "-map", "[video]",
-                "-map", "[audio]", "-map", f"{n}:s:0", "-map_metadata", "-1", "-map_chapters", "-1",
+    cmd.extend(["-filter_complex", ";".join(graph), "-map", "[video]",
+                "-map", "[audio]", "-map_metadata", "-1", "-map_chapters", "-1",
                 "-c:v", "libx264", "-threads", "3", "-preset", "veryfast", "-crf", "18",
-                "-r", str(fps), "-c:a", "aac", "-ar", "48000", "-b:a", "160k", "-c:s", "mov_text",
-                "-disposition:s:0", "default", "-movflags", "+faststart", str(video)])
+                "-r", str(fps), "-c:a", "aac", "-ar", "48000", "-b:a", "160k", "-movflags", "+faststart", str(video)])
     if len(subprocess.list2cmdline(cmd)) > 30000:
         raise ValueError("剪口太多或原片路径太长，请保留草稿并改用较短的路径或较短的选段。")
     _run(cmd, temp, 720)
@@ -144,17 +150,93 @@ def pcm_windows(runs, fps):
     return windows
 
 
+def _join_windows(runs, fps, frames):
+    from math import ceil
+    radius = max(4, ceil(fps))
+    joins = [r["program_frame"] for r in runs[1:]]
+    windows = []
+    for join in joins:
+        left, right = max(0, join - radius), min(frames, join + radius)
+        if windows and left <= windows[-1][1]:
+            windows[-1][1] = right
+        else:
+            windows.append([left, right])
+    return joins, windows
+
+
+def _join_pixels(video, windows):
+    from interview_signals import WIDTH, HEIGHT, SIZE
+    cases = "+".join(f"between(n,{left},{right-1})" for left, right in windows)
+    if sum(end - start for start, end in windows) * SIZE > 96 * 1024**2 or len(cases) > 24000:
+        raise ValueError("剪口检查范围太大，请缩短预览后重试。")
+    cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "3", "-i", str(video),
+           "-map", "0:v:0", "-an", "-sn", "-vf",
+           f"select='{cases}',scale={WIDTH}:{HEIGHT}:flags=area,format=rgb24",
+           "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
+    return _run(cmd, video.parent, 240).stdout
+
+
+def scan_joins(video, runs, fps, frames):
+    """Use real preview pixels and the REVIEW thresholds without Pillow in the light install."""
+    import cut_continuity
+    from interview_signals import WIDTH, BODY, SIZE
+    joins, windows = _join_windows(runs, fps, frames)
+    buf = memoryview(_join_pixels(video, windows) if windows else b"")
+    if len(buf) != sum(end-start for start,end in windows) * SIZE:
+        raise ValueError("剪口画面解码不完整，无法检查闪帧。")
+
+    def distance(a, b):
+        return round(sum(abs(x-y) for x,y in zip(a,b)) / len(a), 3)
+
+    blocking, advisories = [], []
+    pos, body = 0, WIDTH * BODY * 3
+    for left, stop in windows:
+        changes = []
+        prev = older = None
+        for i in range(stop-left):
+            current = buf[pos:pos+SIZE]
+            pos += SIZE
+            if prev is not None:
+                row = dict(f=i, top=distance(prev[:body],current[:body]),
+                           low=distance(prev[body:],current[body:]))
+                if older is not None:
+                    row["skip"] = distance(older[:body],current[:body])
+                changes.append(row)
+            older, prev = prev, current
+        local = [f-left for f in joins if left < f < stop]
+        report = cut_continuity.evaluate(stop-left, fps, local, changes)
+        for item in report["findings"]:
+            entry = {**item, "start_frame":left + item["start_frame"],
+                     "end_frame":left + item["end_frame"], "joins":[left + f for f in item.get("joins", [])]}
+            target = blocking if item["code"] in ("SHORT_SHOT", "SINGLE_FRAME_RETURN") else advisories
+            target.append(entry)
+    return dict(status="FAIL" if blocking else "PASS", windows=windows, joins=joins, blocking=blocking,
+                advisories=advisories, fps=str(fps), frames=frames, sampled_frames=pos // SIZE,
+                scope="仅核对预览中不连续剪口前后各约一秒，不能代替全片审看。")
+
+
+def verify_join_scan(scan, runs, fps, frames):
+    joins, windows = _join_windows(runs, fps, frames)
+    if (not isinstance(scan, dict) or scan.get("status") != "PASS" or scan.get("blocking") != []
+            or scan.get("joins") != joins or scan.get("windows") != windows
+            or scan.get("fps") != str(fps) or scan.get("frames") != frames
+            or scan.get("sampled_frames") != sum(b-a for a,b in windows)
+            or not isinstance(scan.get("advisories"), list)
+            or any(not isinstance(row, dict) or row.get("code") in ("SHORT_SHOT", "SINGLE_FRAME_RETURN")
+                   for row in scan["advisories"])):
+        raise ValueError("预览剪口缺少对应的逐帧检测或仍有残镜，请重新预览。")
+
+
 def measure(source, video, plan, runs, fps, frames):
     import editorial_auto_review as auto
     from t19_content_sync import verify_segment_content_sync
     probe = _run(["ffprobe", "-v", "error", "-of", "json", "-show_streams", str(video)], video.parent, 20)
     streams = json.loads(probe.stdout)["streams"]
-    if [s["codec_type"] for s in streams] != ["video", "audio", "subtitle"]:
-        raise ValueError("预览音视频或字幕流不完整。")
-    v, a, s = streams
+    if [s["codec_type"] for s in streams] != ["video", "audio"]:
+        raise ValueError("预览应包含一条已压字幕的视频流和一条原声。")
+    v, a = streams
     if (int(v["nb_frames"]) != frames or F(v["avg_frame_rate"]) != fps or
-            abs(F(a["duration"]) - frames / fps) > max(F(1, 40), 1 / fps)
-            or int(s.get("nb_frames", 0)) < sum(e["type"] == "SUBTITLE" for e in plan["entities"])):
+            abs(F(a["duration"]) - frames / fps) > max(F(1, 40), 1 / fps)):
         raise ValueError("预览帧数、声音时长或字幕数量与草稿不一致。")
     _run(["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(video),
           "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], video.parent, 240)
@@ -164,8 +246,12 @@ def measure(source, video, plan, runs, fps, frames):
     pcm = verify_segment_content_sync(source, video, windows)
     from studio_preview_view import short_turns
     levels = short_turns(source, video, plan, runs, fps)
+    import interview_signals
+    pixels = interview_signals.measure_burned_captions(video.parent, plan, video, dict(
+        width=v["width"],height=v["height"],fps_rational=str(fps)),wf.sha256_file(video),frames)
     return {"fps_rational": str(fps), "frame_count": frames, "full_decode": True,
-            "picture": picture, "audio": pcm, "short_turns": levels, "subtitle_codec": s["codec_name"]}
+            "join_scan": scan_joins(video, runs, fps, frames),
+            "picture": picture, "audio": pcm, "short_turns": levels, "caption_pixels":pixels, "subtitle_mode":"burned"}
 
 
 @contextmanager
@@ -178,7 +264,7 @@ def _staging(folder):
         yield stage
     finally:
         if stage.exists() and not stage.is_symlink() and not stage.is_junction():
-            for name in ("preview.mp4", "preview.srt", "report.json", "review.html"):
+            for name in ("preview.mp4", "preview.srt", "screen.ass", "report.json", "review.html"):
                 (stage / name).unlink(missing_ok=True)
             stage.rmdir()
 
@@ -188,12 +274,31 @@ def _check_measured(folder, measured, draft_hash, source_hash):
     # measurements so the same draft can be retried after the fault is corrected.
     picture = measured["picture"]["status"]
     audio = measured["audio"]["audio_event_sync"]["status"]
-    if "FAIL" in (picture, audio):
+    scan = measured.get("join_scan", {})
+    ink = measured.get("caption_pixels", {})
+    if "FAIL" in (picture, audio, scan.get("status")) or ink.get("status") in ("FAIL","UNKNOWN"):
         diagnostic = folder / ("preview-failure-" + uuid.uuid4().hex[:12] + ".json")
         with diagnostic.open("x", encoding="utf-8") as f:
             json.dump({"status": "FAIL", "draft_sha256": draft_hash, "source_sha256": source_hash,
                        "measurements": measured, "human_approval": False}, f, ensure_ascii=False, indent=2)
+        if ink.get("status") in ("FAIL","UNKNOWN"):
+            raise ValueError(f"部分字幕未能在预览画面上检出，请检查字体与烧录记录 {diagnostic}")
+        if scan.get("blocking"):
+            row = scan["blocking"][0]
+            at = float(row["start_frame"] / F(scan["fps"]))
+            raise ValueError(f"预览 {at:.2f} 秒处发现 {row['frames']} 帧残镜 ({row['code']})。"
+                             f"请保留完整问答并调整选段后再预览，草稿与检测已保留在 {diagnostic}")
         raise ValueError(f"素材预览未通过音画检测，已保留草稿。请核对 {diagnostic}")
+
+
+def verify_preview_pixels(measured, plan, movie_hash, fps, frames):
+    import interview_signals
+    if measured.get("subtitle_mode") != "burned" or not (plan.get("draft_provenance") or {}).get("material_preview_only"):
+        raise ValueError("缺少压制字幕的预览证据。")
+    doc = measured.get("caption_pixels") or {}
+    interview_signals.verify_burned_captions(plan, dict(
+        caption_pixels=doc, checks={"caption_pixels":doc.get("status")}, review_sha256=movie_hash,
+        probe={"fps_rational":str(fps)}, cut_continuity={"total_frames":frames}))
 
 
 def audition(folder, plan, source, draft):
@@ -216,13 +321,24 @@ def audition(folder, plan, source, draft):
         source_clock = _clock_report(source, fps)
         if source_clock["sha256"] != plan["source_hash"]:
             raise ValueError("原片与草稿不一致。")
-        _encode(source, fps, runs, sub, video, stage)
+        for row in plan["entities"]:
+            if row.get("type")=="SUBTITLE" and any(ch in row["text"] for ch in ("{","}","\\","\0")):
+                raise ValueError("字幕内含格式控制字符，请先改为纯文本。")
+        if (plan.get("tracks") or {}).get("captions"):
+            raise ValueError("预览仅支持当前草稿中明确登记的字幕。")
+        ass = chunks.subtitle_document(stage, plan)
+        if not chunks.localized_ass(ass, F(0), frames/fps, stage/"screen.ass"):
+            raise ValueError("预览中没有可烧录的字幕。")
+        _encode(source, fps, runs, video, stage)
+        (stage/"screen.ass").unlink()
         measured = measure(source, video, plan, runs, fps, frames)
         measured["source_clock"] = source_clock
         measured["preview_clock"] = _clock_report(video, fps, frames)
         if wf.sha256_file(source) != plan["source_hash"] or wf.sha256_file(draft) != draft_hash:
             raise ValueError("预览生成期间原片或草稿有变化，停止使用该预览。")
         _check_measured(folder, measured, draft_hash, plan["source_hash"])
+        verify_join_scan(measured.get("join_scan"), runs, fps, frames)
+        verify_preview_pixels(measured, plan, wf.sha256_file(video), fps, frames)
         result = {"status": "HUMAN_REVIEW_REQUIRED", "kind": "material_preview", "runs": runs,
                   "video": str(destination / video.name), "subtitles": str(destination / sub.name),
                   "video_sha256": wf.sha256_file(video), "srt_sha256": wf.sha256_file(sub),

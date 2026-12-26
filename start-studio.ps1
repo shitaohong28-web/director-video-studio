@@ -2,6 +2,17 @@
 $ErrorActionPreference = 'Stop'
 $ForwardArgs = @($args)
 
+function Test-DirectorPythonLauncher([string]$Path) {
+    # The standalone install manager also ships EXEs named python and python3.
+    # Inspect the path and file metadata without ever launching the candidate.
+    if ($Path -match '(?:^|[\\/])WindowsApps[\\/]' -or
+        $Path -match '(?:^|[\\/])(?:py|pymanager)\.exe$' -or
+        $Path -match '(?:^|[\\/])PyManager[\\/]python3?\.exe$') { return $true }
+    $Version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    return ($Version.FileDescription -eq 'Python Install Manager' -or
+            $Version.ProductName -eq 'manage')
+}
+
 function Find-DirectorPython {
     if ($env:VIDEO_DIRECTOR_PYTHON) {
         # A pinned interpreter is authoritative. Do not silently switch environments.
@@ -11,11 +22,10 @@ function Find-DirectorPython {
             Select-Object -ExpandProperty Source -Unique)
     }
     foreach ($Candidate in $Candidates) {
-        if (-not $Candidate -or $Candidate -match '[\\/]WindowsApps[\\/]' -or
-            $Candidate -match '[\\/](py|pymanager)\.exe$' -or
-            -not (Test-Path -LiteralPath $Candidate -PathType Leaf)) { continue }
+        if (-not $Candidate -or -not (Test-Path -LiteralPath $Candidate -PathType Leaf)) { continue }
         try {
             $Exe = (Resolve-Path -LiteralPath $Candidate).Path
+            if (Test-DirectorPythonLauncher $Exe) { continue }
             $Valid = & $Exe -B -I -S -c "import sys; print(int(sys.version_info >= (3, 12)))" 2>$null
             if ($LASTEXITCODE -eq 0 -and ($Valid -join '').Trim() -eq '1') { return $Exe }
         } catch { continue }

@@ -418,10 +418,27 @@ def technical_receipt(state,package):
     if (state.get('director_job') or state['rounds'][-1].get('director_job')) and not candidate_qa and not inherited:
         checks['complete_candidate_qa']='PENDING'
     # Revalidate cheap global metadata after merge; no repeated full decoding.
+    def sealed_metadata(name):
+        path = base/name
+        expected = hashes.get(str(path.resolve())) or hashes.get(str(path))
+        if not expected:
+            raise ValueError("missing evidence seal: " + name)
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError("metadata changed during technical review")
+        return json.loads(raw.decode("utf-8-sig"))
     try:
-        cues=read(base/'subtitles.json'); cursor=0
-        merge({'subtitle_bounds':'PASS' if all(0<=x['start']<x['end']<=p['duration']+.05 for x in cues) else 'FAIL'})
-        segs=read(base/'mapping.json')['segments']
+        cues = sealed_metadata('subtitles.json')
+        valid = isinstance(cues, list) and all(
+            type(x['start']) in (int, float) and type(x['end']) in (int, float)
+            and 0 <= x['start'] < x['end'] <= p['duration'] + .05 for x in cues)
+        merge({'subtitle_bounds':'PASS' if valid else 'FAIL'})
+    except (KeyError, ValueError, OSError, TypeError):
+        checks['subtitle_bounds'] = 'FAIL'
+    try:
+        segs=sealed_metadata('mapping.json')['segments']
+        if not isinstance(segs, list):
+            raise ValueError('invalid review mapping')
         from time_mapping import review_mapping_status
         status=review_mapping_status(segs,p['duration'])
         if not segs and (state.get('director_job') or state['rounds'][-1].get('director_job')):
@@ -717,7 +734,20 @@ def _master_clone_inputs(old,plan):
             or stage['output_hashes'].get(str(report))!=sha(report)
             or stage['output_hashes'].get(str(audio))!=record['aac_sha256']):
         raise ValueError('CLONE_RECOVERY_BLOCKED: master audio stage differs from its derivative')
-    return tuple((require_local(old,p.relative_to(old).as_posix()),sha(p)) for p in (audio,sidecar,pcm,report))
+    paths = [audio,sidecar,pcm,report]
+    # Corrected dialogue is reproduced from the original parent. Its first
+    # measured attempt must remain verifiable after a local revision clone.
+    probe = read(report).get("retry_probe")
+    if probe is not None:
+        first = require_local(old,"cache/audio/MASTER-"+probe["binding_sha256"]+".m4a")
+        doc = require_local(old,receipt_path(first).relative_to(old).as_posix())
+        prior = read(doc)
+        import chunk_cache as chunks
+        if (sha(first) != probe["aac_sha256"] or chunks.digest_json(prior["binding"]) != probe["binding_sha256"]
+                or chunks.digest_json(prior["receipt"]) != probe["receipt_sha256"]):
+            raise ValueError("CLONE_RECOVERY_BLOCKED: dialogue retry evidence changed")
+        paths.extend([first,doc,_paths(first,prior["attempt"])[0]])
+    return tuple((require_local(old,p.relative_to(old).as_posix()),sha(p)) for p in paths)
 
 
 def _measure_cloned_master(dest, master, source_report, source_hash):

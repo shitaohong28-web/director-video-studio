@@ -47,6 +47,40 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, code, (result.stdout + result.stderr)[-1500:])
         return result
 
+    def test_manager_alias_is_not_a_python_or_a_probe_target(self):
+        for path in (r"programs\PyManager\python.exe", "tools/PYMANAGER/python3.exe",
+                     "PyManager/python.exe", r"bin\pymanager.exe",
+                     r"vendor\WindowsApps\python.exe"):
+            with self.subTest(path=path):
+                self.assertTrue(sb._is_windows_store_stub(path))
+                self.assertTrue(sb._is_windows_store_stub(str(self.base / path)))
+        for path in ("Python312/python.exe", "PyManager/versions/3.12/python.exe",
+                     "Apps/MyPyManager/python3.exe"):
+            self.assertFalse(sb._is_windows_store_stub(path))
+        stub = self.base / "PyManager" / "python.exe"
+        stub.parent.mkdir()
+        stub.write_bytes(b"not executable")
+        with patch.object(sb.subprocess, "run") as run:
+            self.assertEqual(sb._probe_binary([stub], ["-B", "-I", "--version"])["status"], "MISSING")
+            run.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell only")
+    def test_launcher_skips_named_manager_and_finds_a_real_python(self):
+        shell = shutil.which("powershell.exe")
+        self.assertIsNotNone(shell)
+        setup = (shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                 ROOT / "setup-windows.ps1", "--dry-run")
+        alias = self.base / "PyManager" / "python.exe"
+        alias.parent.mkdir()
+        alias.write_bytes(b"not executable")
+        os.environ["VIDEO_DIRECTOR_PYTHON"] = str(alias)
+        self.assertIn("3.12", self.command(*setup, code=2).stderr)
+        os.environ.pop("VIDEO_DIRECTOR_PYTHON")
+        os.environ["PATH"] = str(alias.parent) + os.pathsep + os.environ["PATH"]
+        result = json.loads(self.command(*setup).stdout)
+        self.assertEqual(Path(result["environment"]["tools"]["python"]["path"]), Path(sys.executable))
+        self.assertFalse(self.config.exists())
+
     def test_orphaned_verification_kept_when_config_is_recreated(self):
         self.home.mkdir(parents=True)
         old = self.home / "runtime-verification.json"

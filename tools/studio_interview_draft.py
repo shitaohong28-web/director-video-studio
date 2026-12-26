@@ -81,6 +81,70 @@ def source_transcript(job, research):
     return path, (path if complete else None)
 
 
+def translation_template(plan):
+    rows = [e for e in plan["entities"] if e["type"] == "SUBTITLE"]
+    return dict(version=1, source_sha256=plan["source_hash"], cues_sha256=wf.sha256_json(rows),
+                groups=[dict(ids=[e["id"]], original=e["text"], zh="") for e in rows])
+
+
+def with_translations(plan, document):
+    """Add timed Chinese lines without replacing any English source words."""
+    import copy, re
+    from fractions import Fraction
+    from interview_captions import _lines
+    from subtitle_guard import display_units, audit_subtitles
+    baseline = translation_template(plan)
+    settings = plan["chunk_cache"]["render_settings"]
+    if (settings["width"] * 9 != settings["height"] * 16 or not isinstance(document,dict)
+            or any(document.get(k) != baseline[k] for k in ("version","source_sha256","cues_sha256"))):
+        raise ValueError("双语稿与草稿不匹配。请用本次 16:9 访谈的翻译模板。")
+    groups = document.get("groups")
+    source = [e for e in plan["entities"] if e["type"]=="SUBTITLE"]
+    if not isinstance(groups,list) or not groups or len(source) != len(plan["entities"]):
+        raise ValueError("双语稿需要逐条对应的对白字幕。")
+    edges = {Fraction(str(s["program_in_sec"])) for s in wf.active_keep_segments(plan)}
+    rows, pos = [], 0
+    for n, group in enumerate(groups,1):
+        ids = group.get("ids") if isinstance(group,dict) else None
+        if not isinstance(ids,list) or not 1 <= len(ids) <= 3:
+            raise ValueError(f"第 {n} 组需要 1–3 个连续的原字幕编号。")
+        src = source[pos:pos+len(ids)]
+        if ids != [x["id"] for x in src]:
+            raise ValueError(f"第 {n} 组跳过、重复或更换了原字幕。")
+        start, stop = src[0]["start"], src[-1]["end"]
+        for a,b in zip(src,src[1:]):
+            x, y = Fraction(str(a["end"])), Fraction(str(b["start"]))
+            if (not 0 <= y-x <= Fraction(1,10) or any(x <= t <= y for t in edges)
+                    or b["text"].lstrip().startswith((">>","—","–","-"))
+                    or re.search(r"[?？!！]\s*$",a["text"])):
+                raise ValueError(f"第 {n} 组不能跨剪口、停顿或合并不同话轮。")
+        english = " ".join(" ".join(x["text"].split()) for x in src)
+        if "original" in group and " ".join(str(group["original"]).split()) != english:
+            raise ValueError(f"第 {n} 组原文发生了变化，请核对翻译。")
+        en = _lines(english.split(), 24)
+        zh = group.get("zh")
+        if (not en or not isinstance(zh,str) or not zh.strip() or len(zh.splitlines()) > 2
+                or any(not line.strip() or display_units(line) > 23 for line in zh.splitlines())
+                or not re.search(r"[\u3400-\u9fff]",zh)
+                or any(c in zh+english for c in ("\0","{","}","\\","\r"))):
+            raise ValueError(f"第 {n} 组翻译为空、行太长或有不支持的格式。请用纯文字，中文每行最多 23 字。")
+        for lang,style,text in (("ZH","Chinese",zh.strip()),("EN","English",en)):
+            rows.append(dict(id=f"Q{n:03d}_{lang}",type="SUBTITLE",style=style,text=text,start=start,end=stop))
+        pos += len(src)
+    if pos != len(source):
+        raise ValueError("双语稿未覆盖全部原字幕。")
+    revised = copy.deepcopy(plan)
+    revised.update(entities=rows,caption_layout="zh_above_en_v1")
+    prov = revised["draft_provenance"]
+    prov["translation"] = dict(input_sha256=wf.sha256_json(document), cue_pairs=len(groups),
+                               automatic_translation=False, source_cues_sha256=baseline["cues_sha256"])
+    audit = audit_subtitles(None, revised, max_units_per_line=24, fps=float(Fraction(settings["fps_rational"])))
+    if audit["error_count"]:
+        raise ValueError("双语字幕时间或格式不合格，请核对翻译。")
+    prov["subtitle_audit_summary"].update(warning_count=audit["warning_count"], error_count=0)
+    return revised
+
+
 def main():
     media_policy.require_isolated()
     p = argparse.ArgumentParser(description=__doc__)
@@ -88,7 +152,12 @@ def main():
     p.add_argument("--timebase-evidence", required=True, help="确认字幕与原片共用零点和时间轴的事实依据")
     p.add_argument("--option", choices=("A", "B"), help="看过 compare.html 后可在生成草稿前选择另一方案")
     p.add_argument("--preview", action="store_true", help="同时制作待本人看听的原声素材预览，不进入正式渲染")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-bilingual", action="store_true", help="导出 bilingual.json 翻译模板，暂不出草稿")
+    mode.add_argument("--bilingual", action="store_true", help="使用已填好的 bilingual.json，在英文上方添加中文")
     args = p.parse_args()
+    if args.prepare_bilingual and args.preview:
+        raise ValueError("先导出并填写翻译模板，再用 --bilingual --preview 预览。")
     if not args.rights_basis.strip() or not args.timebase_evidence.strip():
         raise ValueError("须提供本机剪辑授权及时间轴核对依据。")
     folder = Path(os.environ["VIDEO_STUDIO_OUTPUT_ROOT"]).resolve(strict=True)
@@ -129,7 +198,19 @@ def main():
         brief["chunk_cache"] = {"enabled": True, "render_settings": {
             key: probe[key] for key in ("width", "height", "fps", "fps_rational")}}
         brief["material_preview_only"] = True
+        # Allow a balanced two-line wrap on widescreen, without estimating
+        # missing word timestamps. The shipped readability limit is 20 units.
+        if probe["width"] * 9 == probe["height"] * 16:
+            brief.setdefault("subtitle_max_units_per_line", 19.0)
         plan = plan_drafter.draft_plan(job, brief)
+        if args.prepare_bilingual:
+            target = require_local(folder, "bilingual.json")
+            with target.open("x",encoding="utf-8") as f:
+                json.dump(translation_template(plan),f,ensure_ascii=False,indent=2)
+            print(json.dumps(dict(status="DRAFT_ONLY", bilingual_template=str(target), preview=None)))
+            return
+        if args.bilingual:
+            plan = with_translations(plan,vd.read(require_local(folder,"bilingual.json")))
         if plan["source_hash"] != digest or wf.sha256_file(media) != digest:
             raise ValueError("原片已变化，无法生成草稿。")
         if wf.validate_plan(plan):
