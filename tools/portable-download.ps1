@@ -21,7 +21,16 @@ function Assert-StudioPlainPath([string]$Path) {
 function Test-StudioDigest([string]$Path, [string]$Hash) {
     Assert-StudioPlainPath $Path
     if (-not [IO.File]::Exists($Path)) { return $false }
-    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash -eq $Hash
+    # An Agent terminal can pass a PowerShell 7 module path to Windows PowerShell.
+    # Use the platform SHA-256 implementation directly and never skip validation.
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            $actual = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '')
+            return [string]::Equals($actual, $Hash, [StringComparison]::OrdinalIgnoreCase)
+        } finally { $stream.Dispose() }
+    } finally { $hasher.Dispose() }
 }
 
 function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork) {

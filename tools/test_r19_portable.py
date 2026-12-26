@@ -106,6 +106,23 @@ class PortableSetup(unittest.TestCase):
         self.assertTrue(Path(plan['config']).is_relative_to(self.base))
         self.assertFalse(self.base.exists())
 
+    def test_digest_independent_of_host_powershell_utility_module(self):
+        # Windows PowerShell can inherit a newer host's module path. Simulate its
+        # missing Get-FileHash export without changing any machine modules.
+        sample = self.cache / '校验 [1].zip'
+        sample.write_bytes(b'synthetic-package')
+        code = (
+            "$ErrorActionPreference='Stop';"
+            "function Get-FileHash { throw 'incompatible utility module' };"
+            ". $env:TEST_HELPER;"
+            "if (!(Test-StudioDigest $env:TEST_SAMPLE $env:TEST_SHA)){exit 21};"
+            "if (Test-StudioDigest $env:TEST_SAMPLE ('0'*64)){exit 22};"
+            "[IO.File]::Open($env:TEST_SAMPLE,'Open','ReadWrite','None').Dispose()"
+        )
+        self.env.update(TEST_HELPER=str(self.source / 'tools' / 'portable-download.ps1'),
+                        TEST_SAMPLE=str(sample), TEST_SHA=digest(sample.read_bytes()).upper())
+        self.invoke('-Command', code)
+
     def test_interactive_cancel(self):
         shutil.copyfile(TOOLS.parent / 'Setup.cmd', self.source / 'Setup.cmd')
         cmd = self.shell.parents[2] / 'cmd.exe'
