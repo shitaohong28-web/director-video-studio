@@ -1578,6 +1578,44 @@ def revert_review_comment(job: Path, comment_id: str, *, expected_plan_hash: str
     return {"ok": True, "comment_id": comment_id, "patch_result": patch_res}
 
 
+def has_verified_media(playback):
+    """Only modes produced after the on-disk digest check may claim a file."""
+    return bool((playback.get("playable") and playback.get("mode") in {"LIVE_FINAL","LIVE_CANDIDATE"})
+                or playback.get("mode") == "STRUCTURAL_PREVIEW_ONLY"
+                and playback.get("is_static_bundle") and playback.get("local_path")) and bool(
+                    playback.get("sha256") and playback.get("bytes", 0) > 0)
+
+
+def bound_editorial_qa(job, manifest, playback, plan_hash):
+    """Only expose a registered, byte-checked candidate and its current QA output."""
+    import editorial_auto_review as engine
+    if not has_verified_media(playback) or not plan_hash or playback.get("plan_hash") != plan_hash:
+        return None
+    stage = (manifest.get("stages") or {}).get("qa") or {}
+    if stage.get("status") != "DONE":
+        return None
+    try:
+        path = require_local(job, "qa/automated.json")
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != stage["output_hashes"][str(path)]:
+            return None
+        qa = json.loads(raw)
+        auto = qa["auto_review"]
+        sha = playback["sha256"]
+        if (qa["plan_hash"] != plan_hash or qa["review_sha256"] != sha
+                or auto["plan_hash"] != plan_hash or auto["media_sha256"] != sha
+                or auto["engine_version"] != engine.VERSION
+                or qa.get("editorial_engine_sha256") != p0.sha256_file(Path(engine.__file__))):
+            return None
+        if qa.get("automated_pass") is True:
+            engine.verify_job_editorial_pass(job, qa)
+        elif auto["status"] != "FAIL":
+            return None
+        return qa
+    except (KeyError, OSError, ValueError, TypeError, RuntimeError):
+        return None
+
+
 def _cut_screen(job, manifest, plan_hash, playback, timeline):
     """Read only the QA bytes registered for this exact playable edition."""
     if not playback.get("playable") or not plan_hash:
@@ -1659,15 +1697,134 @@ def build_job_snapshot(job: Path, *, allow_patch: bool = False, static_bundle: b
     agent_topology = build_agent_topology(d.m, delivery, doctor, pipeline, job=job, reviewer_execution=reviewer_execution)
     media_playback, _ = resolve_current_candidate_media(job, d.m, delivery, plan_hash, static_bundle=static_bundle)
     review_comments = load_review_comments(job, plan_hash)
+    cut_screen_doc = _cut_screen(job, d.m, plan_hash, media_playback, timeline)
+    has_candidate_media = has_verified_media(media_playback)
+    bound_qa = bound_editorial_qa(job, d.m, media_playback, plan_hash)
+    auto_review_summary = None
+    if isinstance(plan, dict):
+        import editorial_auto_review
+        if bound_qa:
+            auto_review_summary = bound_qa["auto_review"]
+        else:
+            # Recompute text checks from the current plan. Never promote playback
+            # metadata, old QA or an unavailable file to current media evidence.
+            try:
+                auto_review_summary = editorial_auto_review.build_auto_review_report(job, plan)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+                auto_review_summary = {"status":"UNKNOWN","reason":type(error).__name__}
     cut_traces = None
+    narrative_coherence = None
     if isinstance(plan, dict) and (job / "research/run.json").is_file():
         try:
             import plan_drafter
-            cut_traces = plan_drafter.trace_program_cuts(
-                job, plan, fps=Fraction(timeline["fps_num"], timeline["fps_den"])
-            )
-        except Exception:
-            cut_traces = None
+            try:
+                cut_traces = plan_drafter.trace_program_cuts(
+                    job, plan, fps=Fraction(timeline["fps_num"], timeline["fps_den"])
+                )
+            except (KeyError, ValueError, TypeError, OSError, ArithmeticError):
+                cut_traces = None
+            research_doc = vd.read(job / "research/run.json")
+            if p0.active_keep_segments(plan):
+                coherence_doc = plan_drafter.audit_plan_narrative(
+                    research_doc, plan, frame=Fraction(timeline["fps_den"], timeline["fps_num"]), job=job)
+                graph_doc = plan_drafter.build_deep_narrative_graph(research_doc)
+                narrative_coherence = {
+                    "audit": coherence_doc,
+                    "graph_summary": {
+                        "primary_guest_speaker": graph_doc["primary_guest_speaker"],
+                        "speaker_count": len(graph_doc["speakers"]),
+                        "qa_pair_count": len(graph_doc["qa_pairs"]),
+                        "causal_chain_count": len(graph_doc["causal_chains"]),
+                        "turning_point_count": len(graph_doc["turning_points"]),
+                        "counterexample_count": len(graph_doc["counterexamples"]),
+                        "conclusion_count": len(graph_doc["conclusions"]),
+                    },
+                }
+        except (KeyError, ValueError, TypeError, OSError, AttributeError, ArithmeticError) as exc:
+            narrative_coherence = {"status":"UNKNOWN", "reason":type(exc).__name__}
+
+    review_cap = None
+    try:
+        import review_capabilities as rcap
+        rev_cfg = d.m.get("review_capabilities_config") if isinstance(d.m.get("review_capabilities_config"), dict) else {}
+        review_cap = rcap.detect_review_capabilities(
+            model_name=rev_cfg.get("model_name") or os.environ.get("VIDEO_REVIEW_MODEL") or "standard-text-reviewer",
+            enable_native_av=rev_cfg.get("enable_native_av") is True,
+            privacy_policy=str(rev_cfg.get("privacy_policy") or "LOCAL_MEDIA_ONLY"),
+            media_consent=rev_cfg.get("media_consent"),
+            media_sha256=media_playback.get("sha256") if has_candidate_media else None,
+            plan_hash=plan_hash,
+        )
+    except Exception:
+        review_cap = None
+
+    pipeline_rows = pipeline if isinstance(pipeline, list) else list((pipeline or {}).get("stages") or [])
+    done_stages = sum(1 for st in pipeline_rows if isinstance(st, dict) and st.get("status") == "DONE")
+    total_stages = max(1, len(pipeline_rows))
+    progress_pct = round(done_stages * 100.0 / total_stages, 1)
+    open_comments = sum(1 for c in (review_comments or []) if c.get("status") == "OPEN" and not c.get("stale_for_current_plan"))
+    applied_comments = sum(1 for c in (review_comments or []) if c.get("status") == "APPLIED")
+    res_diff = (auto_review_summary or {}).get("resolution_diff") if isinstance(auto_review_summary, dict) else None
+    dims = (delivery.get("dimensions") or {}) if isinstance(delivery, dict) else {}
+    human_state = (dims.get("human_approval") or {}).get("status") or "PENDING_HUMAN_APPROVAL"
+    ind_dim = dims.get("perception_and_independent_review") or {}
+    rev_verdict = (reviewer_execution.get("status") if isinstance(reviewer_execution, dict) else None) or ind_dim.get("reviewer_verdict") or "NOT_RUN"
+    qa_ok = bool(bound_qa and bound_qa.get("automated_pass") is True)
+    agent_handoff_board = {
+        "schema_version": 1,
+        "overall_progress_pct": progress_pct,
+        "done_stages": done_stages,
+        "total_stages": total_stages,
+        "subtitle_count": len(timeline.get("subtitles") or []),
+        "keep_count": len(timeline.get("keeps") or []),
+        "open_comment_count": open_comments,
+        "applied_comment_count": applied_comments,
+        "rework_comparison": {
+            "revision_count": len(revision_diffs or []),
+            "resolved_count": res_diff.get("resolved_count", 0) if isinstance(res_diff, dict) else 0,
+            "remaining_count": res_diff.get("remaining_count", 0) if isinstance(res_diff, dict) else 0,
+            "new_count": res_diff.get("new_count", 0) if isinstance(res_diff, dict) else 0,
+            "unverified_count": (res_diff or {}).get("unverified_count", 0),
+            "has_resolution_diff": isinstance(res_diff, dict),
+        },
+        "roles": [
+            {
+                "role": "Director",
+                "title": "总控与双方案规划",
+                "status": d.m.get("state") or "INTAKE",
+                "detail": f"计划 rev {int((plan or {}).get('patch_revision', 0))} · {len(timeline.get('keeps') or [])} 段保留 · {len(timeline.get('subtitles') or [])} 条字幕",
+                "artifact_hash": (plan_hash or "")[:12] or "NONE",
+            },
+            {
+                "role": "Editor",
+                "title": "分块渲染与局部返工",
+                "status": ("READY" if qa_ok else ("QA_FAILED" if bound_qa else "QA_REQUIRED")) if has_candidate_media else ("PLANNED" if plan else "IDLE"),
+                "detail": (
+                    f"候选文件已核对，{('技术检查通过' if qa_ok else ('检查失败，需修复' if bound_qa else '缺少当前检查记录'))} · 已执行局部返工 {applied_comments} 次"
+                    if has_candidate_media
+                    else f"尚未生成候选 MP4 · 待处理意见 {open_comments} 条"
+                ),
+                "artifact_hash": media_playback["sha256"][:12] if has_candidate_media else "NOT_RENDERED",
+            },
+            {
+                "role": "Reviewer",
+                "title": "独立审片与能力边界",
+                "status": rev_verdict,
+                "detail": (
+                    f"模式: {(review_cap or {}).get('active_review_mode', 'standard_evidence_plus_human')} · 自动初检: {(auto_review_summary or {}).get('status', 'NOT_RUN')}"
+                ),
+                "review_mode": (review_cap or {}).get("active_review_mode", "standard_evidence_plus_human"),
+                "claim_boundary": (review_cap or {}).get("claim_boundary", ""),
+            },
+            {
+                "role": "Human Gate",
+                "title": "最终人工审批边界",
+                "status": human_state,
+                "detail": "UI 绝不代签 FINAL；须人工连续看听后在主对话发送精确批准原话",
+                "ui_approval_allowed": False,
+            },
+        ],
+    }
 
     return {
         "schema_version": 2,
@@ -1687,9 +1844,13 @@ def build_job_snapshot(job: Path, *, allow_patch: bool = False, static_bundle: b
             "human_approval_via_ui_allowed": False,
         },
         "media_playback": media_playback,
-        "cut_continuity": _cut_screen(job, d.m, plan_hash, media_playback, timeline),
+        "cut_continuity": cut_screen_doc,
+        "auto_review": auto_review_summary,
+        "review_capabilities": review_cap,
+        "agent_handoff_board": agent_handoff_board,
         "review_comments": review_comments,
         "cut_traces": cut_traces,
+        "narrative_coherence": narrative_coherence,
         "delivery": delivery,
         "doctor": doctor,
         "qa": _workbench_qa(qa),

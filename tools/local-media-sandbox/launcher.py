@@ -395,9 +395,37 @@ def launch(sid, command_args=None, cwd=None, timeout=20, log_prefix='probe', mem
     finally:
         K.DeleteProcThreadAttributeList(attrs)
 
+def check_fresh_run():
+    """Called under the launcher mutex. Never take over another run's grants."""
+    if MANIFEST.exists():
+        old = json.loads(MANIFEST.read_text(encoding='utf-8'))
+        if old.get('status') != 'REVOKED':
+            raise RuntimeError('Previous ACLs are still active or incomplete. Inspect acl_manifest.json '
+                               'and use studio_local.py --revoke for that run before continuing.')
+
+
+def finish_temporary_run(report):
+    """Undo this run before releasing the mutex, including preflight and worker failure."""
+    try:
+        state = json.loads(MANIFEST.read_text(encoding='utf-8')) if MANIFEST.exists() else None
+        if state and state.get('status') != 'REVOKED':
+            if state.get('sid') != report['sid'] or not state.get('profile_created'):
+                raise RuntimeError('ACL ownership mismatch; refusing to revoke unrelated grants')
+            report['acl_cleanup'] = revoke()['status']
+        else:
+            # prepare() could fail before its first ACL change or manifest write.
+            result = U.DeleteAppContainerProfile(PROFILE)
+            if result:
+                raise RuntimeError(f'DeleteAppContainerProfile failed: 0x{result & 0xffffffff:08x}')
+            report['acl_cleanup'] = 'NO_GRANTS'
+    except Exception:
+        report.update(status='FAIL', acl_cleanup='FAILED', acl_cleanup_error=traceback.format_exc())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['probe', 'run', 'revoke'])
+    parser.add_argument('--auto-revoke', action='store_true', help='Use fresh grants, restore and verify them before returning')
     parser.add_argument('--read', action='append', default=[], help='Exact existing file/directory RX, not recursive')
     parser.add_argument('--read-tree', action='append', default=[], help='Explicit code/dependency directory RX inherited; all DACLs backed up')
     parser.add_argument('--write-tree', action='append', default=[], help='Explicit dedicated output directory Modify inherited; must already exist')
@@ -415,6 +443,8 @@ def main():
         return
     if args.mode == 'run' and not args.command:
         parser.error('run requires -- followed by an absolute executable and arguments')
+    if args.auto_revoke:
+        check_fresh_run()
     if Path(sys.executable).resolve() != PYTHON.resolve():
         raise RuntimeError('Use the specified Codex Python runtime')
     if parent_elevation():
@@ -423,6 +453,9 @@ def main():
     guard = SOURCE_GUARD.read_bytes()
     (ROOT / 'media_policy.py').write_bytes(guard)
     sid, created = profile_sid()
+    if args.auto_revoke and not created:
+        A.FreeSid(sid)
+        raise RuntimeError('Another AppContainer profile is still present. Revoke it from its owning checkout first.')
     report = {'mode': 'ZERO_MEDIA_PROBE_ONLY', 'parent_elevated': False, 'profile': PROFILE,
               'sid': sid_text(sid), 'capabilities_requested': [], 'guard_source': str(SOURCE_GUARD),
               'guard_sha256': hashlib.sha256(guard).hexdigest(), 'utc_started': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
@@ -477,10 +510,16 @@ def main():
                 failed_state['last_grant_error'] = report['error']
                 write_json(MANIFEST, failed_state)
     finally:
+        if args.auto_revoke:
+            finish_temporary_run(report)
         A.FreeSid(sid)
         write_json(REPORT if args.mode == 'probe' else ROOT / ('run-report-' + str(time.time_ns()) + '.json'), report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report['status'] != 'PASS':
+        if args.auto_revoke:
+            failed_code = report.get('launch', {}).get('exit_code', 0)
+            if 0 < failed_code < 256:
+                raise SystemExit(failed_code)
         raise SystemExit(1)
 
 if __name__ == '__main__':

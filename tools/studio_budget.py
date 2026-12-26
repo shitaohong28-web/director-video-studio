@@ -12,14 +12,14 @@ STAGES = ('research', 'planning', 'reviewer', 'rework', 'director')
 
 def enforcement_enabled():
     """Only an explicit private environment boolean disables local accounting."""
-    from studio_profiles import home
+    from studio_environment import resolve_config_path, read_config
     explicit = os.environ.get('VIDEO_DIRECTOR_ENVIRONMENT_CONFIG')
-    path = Path(explicit) if explicit else home() / 'environment.json'
+    path = resolve_config_path()
     if not explicit and not path.exists():
         return True
-    config = json.loads(path.read_text('utf-8-sig'))
-    if not isinstance(config, dict):
-        raise ValueError('Environment configuration must be an object')
+    config = read_config(path)
+    if config is None:
+        raise FileNotFoundError(path)
     value = config.get('local_token_budget_enforcement', True)
     if type(value) is not bool:
         raise ValueError('local_token_budget_enforcement must be a boolean')

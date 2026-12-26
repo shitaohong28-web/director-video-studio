@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>开始使用 · Director Video Studio</title>
+<style>
+:root{--paper:#f4f3ee;--ink:#192d2a;--muted:#536462;--hair:#d4d9d2;--teal:#006550;--sun:#f4d277}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1152px;margin:auto;padding:0 clamp(16px,4vw,52px) 32px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{height:80px;border-bottom:1px solid var(--hair)}
+.logo{display:flex;align-items:center;gap:12px;font-weight:700;letter-spacing:.01em}
+.mono,small{font:600 12px/1.5 Consolas,monospace;letter-spacing:.06em;color:var(--muted)}
+h1{font-size:clamp(30px,4.6vw,54px);line-height:1.19;letter-spacing:-.045em;margin:10px 0 15px}
+h2{font-size:24px;line-height:1.35;margin:0 0 10px}h3{font-size:16px;margin:0}
+p{margin:0 0 15px}a{color:var(--teal);text-underline-offset:.2em}button,a.action,input,select{font:inherit}
+button,a.action{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:9px 17px;border-radius:7px;font-size:15px;font-weight:650;text-decoration:none;background:var(--teal);border:1px solid var(--teal);color:white}
+button:hover,a.action:hover{filter:brightness(1.13)}:focus-visible{outline:3px solid #bf580a;outline-offset:4px}
+.hero{display:grid;grid-template-columns:1.38fr 1fr;align-items:center;gap:44px;margin:42px 0}
+.hero p,#desc,#hint,footer,.muted{color:var(--muted)}
+.art{background:#173c36;color:#fbfffa;padding:24px 28px;border-radius:14px;overflow:hidden}
+.art .mono,.art small{color:#b6dbce}.art b{font-size:19px;line-height:1.4}
+.grid{display:grid;grid-template-columns:245px minmax(0,1fr);border-radius:16px;border:1px solid var(--hair);background:white;overflow:hidden}
+nav{background:#e9ede6;border-right:1px solid var(--hair);padding:25px 14px}
+nav .mono{display:block;margin:0 14px 16px}
+nav button{display:block;width:100%;border:1px solid transparent;text-align:left;background:transparent;color:var(--ink);padding:15px 14px;margin:5px 0}
+nav button:hover{background:#f8fcf6}nav button[aria-pressed=true]{background:white;border-color:#bdcec2;box-shadow:0 1px 4px #152b2310}
+nav small{display:block;font-size:12px;line-height:1.6;font-weight:400;letter-spacing:0;margin-top:3px}
+nav button[aria-pressed=true] strong{color:var(--teal)}nav strong{font-size:16px}
+article{padding:28px clamp(18px,3.2vw,40px);min-width:0}
+#desc{max-width:720px}#outcome{font-size:15px;background:#f2f6ee;border-left:3px solid #7ca287;padding:12px 16px;margin:15px 0}
+ol{padding-left:1.25em}li{margin-bottom:9px}
+code{font-family:Consolas,monospace;overflow-wrap:anywhere}
+.codehead{padding:10px 15px;background:#203633;color:white;border-radius:9px 9px 0 0}
+#copy{background:#e0f5ed;border:0;color:var(--ink);font-size:13px;padding:6px 13px}
+pre{margin:0;background:#172a28;color:#edf7ed;word-break:break-word;white-space:pre-wrap;max-height:270px;overflow:auto;padding:17px 18px;border-radius:0 0 9px 9px;font:14px/1.65 Consolas,monospace}
+#hint,#message{font-size:14px;margin:12px 0 0}#message{color:var(--teal)}
+#fields{display:flex;flex-wrap:wrap;align-items:start;gap:12px;margin-bottom:20px}
+label{display:grid;gap:4px;font-size:14px;color:#354743}
+select,input{font-size:16px;border-radius:6px;color:var(--ink);border:1px solid #b7c5bc;background:white;padding:7px 10px;min-width:0;max-width:100%}
+input[type=number]{width:120px}#marks{width:224px}
+footer{margin-top:24px;font-size:13px}footer div{display:flex;gap:20px;flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-width:800px){.hero,.grid{grid-template-columns:1fr;gap:0}.hero{margin:29px 0}.art{display:none}nav{display:flex;gap:2px;padding:8px;border:0;border-bottom:1px solid var(--hair)}nav .mono,nav small{display:none}nav button{text-align:center;padding:12px 3px}nav strong{font-size:14px}header{height:70px}.logo{font-size:15px}header .mono{display:none}pre{font-size:13px}}
+</style></head>
+<body><main>
+<header><div class="logo"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#006550"/><path fill="#fff" d="M9 9h7v18H9zM19 9l10 9-10 9z"/><path fill="#f4d277" d="M9 22h7v5H9z"/></svg>Director Video Studio</div><span class="mono">WINDOWS　/　本机工作室</span></header>
+<section class="hero">
+<div><small>访谈剪辑　·　从原声到审片</small><h1>先听懂，再决定怎么剪。</h1>
+<p>比较两种叙事顺序，保留关键问答，逐段检查画面、原声和字幕。<br>示例使用虚构对白，双击就能体验。</p>
+<a class="action" href="./Demo.html">打开交互示例　↗</a></div>
+<div class="art" aria-hidden="true"><div class="row"><span class="mono">A / 原片顺序</span><span class="mono">01 — 03</span></div>
+<svg width="100%" viewBox="0 0 300 112" role="img">
+<g fill="#95d0b6"><rect x="1" y="9" width="84" height="32" rx="5"/><rect x="1" y="72" width="84" height="32" rx="5"/></g>
+<g fill="#f4d277"><rect x="90" y="9" width="121" height="32" rx="5"/><rect x="1" y="72" width="121" height="32" rx="5"/></g>
+<rect fill="#95d0b6" x="127" y="72" width="84" height="32" rx="5"/><rect fill="#dfede4" x="216" y="9" width="83" height="32" rx="5"/><rect fill="#dfede4" x="216" y="72" width="83" height="32" rx="5"/>
+<g stroke="#9bc0ad" stroke-width="1.3" stroke-dasharray="3 4" fill="none"><path d="M42 42C42 62 170 50 170 71M151 42C151 62 61 50 61 71M257 42V71"/></g>
+<g font-size="12" fill="#173c36" text-anchor="middle" font-weight="600"><text x="43" y="30">起因</text><text x="151" y="30">关键回应</text><text x="257" y="30">回望</text><text x="61" y="93">关键回应</text><text x="169" y="93">起因</text><text x="257" y="93">回望</text></g>
+</svg><div class="row"><span class="mono">B / 先听回应</span><small>02　01　03</small></div></div>
+</section>
+<section class="grid"><nav aria-label="选择任务"><span class="mono">开始自己的项目</span>
+<button type="button" aria-pressed="true"><strong>环境检查</strong><small>Python 3.12 或以上</small></button>
+<button type="button" aria-pressed="false"><strong>比较方案</strong><small>只需要访谈文字稿</small></button>
+<button type="button" aria-pressed="false"><strong>制作预览</strong><small>原片、时间码与 FFmpeg</small></button>
+</nav>
+<article>
+<h2 id="title">在 Windows 上运行工作室</h2>
+<p id="desc"></p>
+<div id="fields" hidden>
+<label>目标秒数<input id="duration" type="number" min="1" step="1" value="210"></label>
+<label>选择方案<select id="option"><option value="A">A · 顺叙</option><option value="B">B · 重组</option></select></label>
+<label>必留原声所在秒数（可选）<input id="marks" type="text" placeholder="例　43.2, 110, 176.5" autocomplete="off"></label>
+</div>
+<ol><li>在解压目录空白处右键，选择“在终端中打开”，使用 Windows PowerShell。</li><li id="step2"></li></ol>
+<div class="row codehead"><h3>PowerShell</h3><button type="button" id="copy">复制命令</button></div>
+<pre id="commands" aria-label="PowerShell 命令" tabindex="0"></pre>
+<p id="message" role="status"></p><p id="outcome"></p><p id="hint"></p>
+<noscript>浏览器未启用脚本。可打开 README.md 查看完整命令。</noscript>
+</article></section>
+<footer><span>本页不执行命令，不读取素材，不联网。</span><div><a href="./README.md">入门说明</a><a href="./DEPENDENCIES.md">依赖与排障</a><a href="./THIRD_PARTY_NOTICES.md">组件说明</a></div></footer>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const buttons = Array.from(document.querySelectorAll("nav button"));
+let step = 0;
+const guide = [
+ ["在 Windows 上运行工作室","先确认本机 Python 可用。工作台示例不需要 Git、账号或媒体工具。","复制下方命令并粘贴到终端。确认脚本所在目录和命令内容后运行。","看到 READY_OFFLINE_DEMO 后，按输出的 workbench_html 路径打开工作台。","如未安装 Python，请先读依赖说明。脚本不会替你安装软件。"],
+ ["先在文字稿里找故事","可用 SRT、JSON 或 TXT。比较页会标出两版的开场、结尾、关键问答和需要复听的地方。","选择时长和方案。运行命令后按提示粘贴文字稿路径，输入人物和话题。","查看输出目录的 compare.html。缺少时间码时只做文本分析，素材太短时会说明原因。","必留秒数使用原片时钟，多个标记用逗号分开。首个标记优先用于 B 版开篇。"],
+ ["制作原声素材预览","准备有权试剪的本地原片、同时间轴的字幕、独立版 ffmpeg.exe 与 ffprobe.exe。请使用普通 Windows 账号。","按提示填写路径。请如实填写本机试剪授权和字幕时间轴依据。按回车留空会停止。","在输出目录的 material-preview 中打开 review.html 即可按提示核听。也可在本机播放器中打开 preview.mp4 和同名 SRT。","原片需为从零开始的恒定帧率，工具需支持 H.264、AAC 和 mov_text。只生成预览，正式成片仍要单独审核。"]
+];
+const prefix = "powershell -NoProfile -ExecutionPolicy Bypass -File .\\";
+const safe = "if ($LASTEXITCODE -ne 0) { throw '请查看上一条命令的报错' }";
+const ask = (key, prompt) => "$"+key+" = (Read-Host '"+prompt+"').Trim().Trim([char]34)\nif (-not $"+key+") { throw '未填写，已停止' }";
+function render() {
+ const [title,desc,second,outcome,hint]=guide[step];
+ Object.entries({title,desc,step2:second,outcome,hint}).forEach(([k,v])=>el(k).textContent=v);
+ el("fields").hidden=step===0;el("message").textContent="";
+ buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===step)));
+ let lines=[];
+ if (!step) lines=[prefix+"setup-windows.ps1 --launch-demo",safe,prefix+"start-studio.ps1 doctor"];
+ else {
+ const duration=el("duration").value;
+ const marks=el("marks").value.trim().split(/[,，\s]+/).filter(Boolean);
+ const opt=el("option").value;
+ if(!/^[1-9]\d{0,5}$/.test(duration)||!["A","B"].includes(opt)||marks.some(m=>!/^\d{1,7}(?:\.\d{1,6})?$/.test(m))){
+   el("message").textContent="请用正整数填写时长，标记只填写非负秒数。";
+   el("commands").textContent="";el("copy").disabled=true;return;
+ }
+ const preview=step===2;
+ lines.push("$base = Join-Path $env:USERPROFILE '.video-director'","$out = Join-Path $env:USERPROFILE ('Interview-' + [guid]::NewGuid().ToString('N').Substring(0,8))");
+ if(preview) lines.push("$config = Join-Path $base 'preview.json'","$tools = Join-Path $base 'preview-tools'",
+  "if (-not (Test-Path -LiteralPath (Join-Path $tools 'installed-tools.json'))) {",
+  ask('ff','ffmpeg.exe 完整路径'),ask('fp','ffprobe.exe 完整路径'),
+  prefix+'start-studio.ps1 configure-runtime --preview-only --out $tools --ffmpeg $ff --ffprobe $fp',safe,'}',
+  prefix+'setup-windows.ps1 --config $config --runtime-dir $tools',safe,ask('media','原片完整路径'),ask('rights','本机试剪授权依据'),ask('timing','字幕与原片时间一致的依据'));
+ else lines.push(prefix+"setup-windows.ps1",safe);
+ lines.push(ask("sub","访谈转录或字幕的完整路径"),ask("person","受访人物"),ask("topic","本期主题"),
+ prefix+"start-studio.ps1 import-interview "+(preview?"--config $config --media $media ":"")+"--transcript $sub --out $out --subject $person --topic $topic --target-duration "+duration+" --option "+opt+marks.map(m=>" --anchor-second "+m).join(""),safe,'Write-Output $out');
+ if(preview) lines.push("if (-not (Test-Path -LiteralPath (Join-Path $out 'edit_brief.json'))) { throw '请先检查时间码与文字稿' }",
+ prefix+"start-studio.ps1 local --config $config --output-root $out --timeout 1800 --memory-mib 3072 --media $media interview-draft --rights-basis $rights --timebase-evidence $timing --preview",safe);
+ }
+ el("commands").textContent="& {\n"+lines.join("\n")+"\n}";
+ el("copy").disabled=false;
+}
+buttons.forEach((b,i)=>b.addEventListener("click",()=>{step=i;render()}));
+["marks","duration","option"].forEach(k=>el(k).addEventListener("input",render));
+el("copy").addEventListener("click",async()=>{
+ try {await navigator.clipboard.writeText(el("commands").textContent);el("message").textContent="命令已复制。请在解压目录的 PowerShell 中运行。"}
+ catch {const r=document.createRange();r.selectNodeContents(el("commands"));const s=window.getSelection();s.removeAllRanges();s.addRange(r);el("message").textContent="浏览器限制了剪贴板。命令已选中，按 Ctrl+C 复制。"}
+});
+render();
+</script>
+</body></html>

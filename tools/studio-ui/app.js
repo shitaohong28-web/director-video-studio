@@ -1010,6 +1010,53 @@
       ));
       qaList.appendChild(row);
     }
+    const narrativePct = n => Number.isFinite(n) ? (100 * n).toFixed(1) + "%" : "未知";
+    const appendTiming = (label, fit, speech, detail) => {
+      if (!fit || !Number.isFinite(fit.actual_sec)) return;
+      const line = el("div", { className: "kv-row" });
+      line.appendChild(el("span", { className: "kv-code" }, label));
+      const parts = ["节目 " + fit.actual_sec + " 秒"];
+      if (Number.isFinite(fit.speech_sec)) parts.push("对白 " + fit.speech_sec + " 秒");
+      if (Number.isFinite(fit.target_sec)) parts.push("目标 " + fit.target_sec + " 秒" +
+        (fit.status === "ON_TARGET" ? "（达到）" : "（未达到）"));
+      if (speech) parts.push("估算受访者占比 " + narrativePct(speech.interviewee_voice_ratio),
+        "说话人未知 " + narrativePct(speech.unknown_speaker_ratio));
+      if (detail) parts.push(detail);
+      line.appendChild(document.createTextNode(parts.join(" · ")));
+      qaList.appendChild(line);
+    };
+    const proposed = snap.structural_options || {};
+    const comparison = proposed.option_comparison || {};
+    (proposed.options || []).forEach((opt, i) => {
+      const id = opt.option_id;
+      const opening = (comparison.opening_diff || {})[id] || opt.opening_hook || "";
+      const ending = (comparison.ending_diff || {})[id] || "";
+      const notes = (comparison.relisten_ranges || {})[id] || [];
+      appendTiming("原方案 " + (i === 0 ? "A" : "B"), (comparison.duration_fit || {})[id],
+        (comparison.speech_metrics || {})[id],
+        "开场「" + opening + "」 结尾「" + ending + "」 · 建议复听 " + notes.length + " 处");
+    });
+    if (snap.narrative_coherence && snap.narrative_coherence.audit) {
+      const nc = snap.narrative_coherence;
+      const aud = nc.audit;
+      const gs = nc.graph_summary || {};
+      appendTiming("当前剪辑", aud.duration_fit, aud.speech_metrics, "依据转录和节目时间，仍需复听");
+      const ncRow = el("div", { className: `kv-row ${aud.status === "FAIL" ? "err" : (aud.status === "WARN" ? "warn" : "ok")}` });
+      ncRow.appendChild(el("span", { className: "kv-code" }, `叙事连贯性 ${aud.status}`));
+      ncRow.appendChild(document.createTextNode(
+        `当前文字与时间线检查 ${aud.defect_count} 处（FAIL ${aud.fail_count} / WARN ${aud.warn_count}）· 图谱: ${gs.qa_pair_count || 0} 问答对 / ${gs.turning_point_count || 0} 转折 / ${gs.counterexample_count || 0} 反例限定 / ${gs.conclusion_count || 0} 结论`
+      ));
+      qaList.appendChild(ncRow);
+      for (const df of (aud.defects || []).slice(0, 6)) {
+        const dRow = el("div", { className: `kv-row ${df.severity === "FAIL" ? "err" : (df.severity === "WARN" ? "warn" : "")}` });
+        dRow.appendChild(el("span", { className: "kv-code" }, `${df.code} @ ${df.at_keep_id}`));
+        const restoreTxt = df.restore_segment
+          ? ` · 建议补回原片 [${df.restore_segment.start}..${df.restore_segment.end}s] (+${df.added_seconds}s): ${df.why_restore}`
+          : ` · ${df.why_restore}`;
+        dRow.appendChild(document.createTextNode(`${df.detail}${restoreTxt}`));
+        qaList.appendChild(dRow);
+      }
+    }
     const retimes = (snap.timeline && snap.timeline.retime_mappings) || [];
     for (const rm of retimes) {
       const row = el("div", { className: "kv-row" });
@@ -1030,6 +1077,75 @@
         `${tr.id} (${tr.left_id}→${tr.right_id}): ${tr.frames} 帧 ${tr.effect} · 区间 F ${JSON.stringify(tr.program_frames)} · 音频 ${tr.audio}`
       ));
       qaList.appendChild(row);
+    }
+    const autoRev = snap.auto_review;
+    if (autoRev && autoRev.counts) {
+      const counts = autoRev.counts;
+      const arTone = autoRev.status === "FAIL" ? "err" : (counts.warn ? "warn" : "ok");
+      const summaryRow = el("div", { className: `kv-row ${arTone}` });
+      summaryRow.appendChild(el("span", { className: "kv-code" }, `自动审片 ${autoRev.status}`));
+      summaryRow.appendChild(document.createTextNode(
+        `优先汇总 ${counts.grouped_total} 组（原始保留 ${counts.raw_total} 条 · FAIL ${counts.fail} / WARN ${counts.warn} / INFO ${counts.info}）`
+      ));
+      qaList.appendChild(summaryRow);
+
+      if (autoRev.dimensions) {
+        const dimNames = {
+          dialogue_audio_sync: "对白原声同步",
+          transition_logic: "剪口与转场逻辑",
+          human_lipsync: "真人唇形口型",
+          subjective_audio_aesthetics: "主观听感与节奏",
+        };
+        for (const [dk, dv] of Object.entries(autoRev.dimensions)) {
+          const dRow = el("div", { className: `kv-row ${statusTone(dv.status)}` });
+          dRow.appendChild(el("span", { className: "kv-code" }, `${dimNames[dk] || dk}: ${dv.status}`));
+          dRow.appendChild(document.createTextNode(dv.basis || ""));
+          qaList.appendChild(dRow);
+        }
+      }
+
+      if (autoRev.resolution_diff) {
+        const rd = autoRev.resolution_diff;
+        const rdRow = el("div", { className: `kv-row ${rd.resolved_count > 0 && !rd.new_count && !rd.remaining_count && !rd.unverified_count ? "ok" : "warn"}` });
+        rdRow.appendChild(el("span", { className: "kv-code" }, "返工复核"));
+        rdRow.appendChild(document.createTextNode(
+          `已解决 ${rd.resolved_count} 项 · 仍待处理 ${rd.remaining_count} 项 · 未复核 ${rd.unverified_count || 0} 项 · 新增 ${rd.new_count} 项`
+        ));
+        qaList.appendChild(rdRow);
+      }
+
+      const topItems = autoRev.top_priority_issues || [];
+      for (const issue of topItems) {
+        const row = el("div", { className: `kv-row ${issue.severity === "FAIL" ? "err" : (issue.severity === "WARN" ? "warn" : "")}` });
+        const pStart = Number((issue.program_range_sec && issue.program_range_sec[0]) || 0);
+        const go = el("button", { className: "btn btn-ghost", type: "button" }, `${pStart.toFixed(2)}s`);
+        go.onclick = () => {
+          stopPlayback();
+          const fps = (snap.timeline && snap.timeline.fps) || 24;
+          setPlayheadFrame(Math.round(pStart * fps), { syncVideo: true });
+        };
+        row.appendChild(go);
+        const srcText = issue.source_range_sec ? `源 ${issue.source_range_sec[0]}..${issue.source_range_sec[1]}s` : "源未映射";
+        const mergedText = issue.merged_count > 1 ? ` ×${issue.merged_count}` : "";
+        const actionDetail = (issue.suggested_action && issue.suggested_action.detail) || "";
+        row.appendChild(document.createTextNode(
+          ` [${issue.severity}] ${issue.code}${mergedText} · ${srcText} · ${issue.confidence_basis || ""} ${actionDetail ? `· 建议: ${actionDetail}` : ""}`
+        ));
+        const patch = issue.suggested_action && issue.suggested_action.proposed_patch;
+        if (patch && patch.op === "replace_subtitle" && $("patchOp")) {
+          const fillBtn = el("button", { className: "btn btn-ghost", type: "button" }, "预填局部修复");
+          fillBtn.onclick = () => {
+            $("patchOp").value = "replace_subtitle";
+            if ($("patchTargetId")) $("patchTargetId").value = patch.subtitle_id || "";
+            if ($("patchValue")) $("patchValue").value = patch.text || "";
+            if ($("commentOp")) $("commentOp").value = "replace_subtitle";
+            if ($("commentTargetId")) $("commentTargetId").value = patch.subtitle_id || "";
+            if ($("commentValue")) $("commentValue").value = patch.text || "";
+          };
+          row.appendChild(fillBtn);
+        }
+        qaList.appendChild(row);
+      }
     }
     const edit = snap.cut_continuity;
     if (edit && snap.media_playback && edit.media_sha256 === snap.media_playback.sha256) {
@@ -1416,8 +1532,61 @@
     }
   }
 
+  function renderAgentHandoffStrip() {
+    const snap = state.snapshot;
+    const strip = $("agentHandoffStrip");
+    if (!snap || !strip) return;
+    const board = snap.agent_handoff_board;
+    const cap = snap.review_capabilities;
+    if ($("workflowProgressBadge") && board) {
+      $("workflowProgressBadge").textContent = `流程进度 ${board.overall_progress_pct || 0}% (${board.done_stages || 0}/${board.total_stages || 0})`;
+    }
+    if ($("workflowProgressFill") && board) {
+      $("workflowProgressFill").style.width = `${Math.max(0, Math.min(100, Number(board.overall_progress_pct || 0)))}%`;
+    }
+    if ($("reviewCapabilityBadge") && cap) {
+      const declared = cap.active_review_mode === "gpt_6_3_astra_native_av";
+      $("reviewCapabilityBadge").textContent = declared
+        ? "仅声明可选模型 · 未连接服务，未执行原生音视频审片 · 仍须人工终审"
+        : "本地转录与信号检查 · 未执行原生模型看听 · 须人工终审";
+    }
+    clearEl(strip);
+    const roles = (board && board.roles) || [];
+    for (const r of roles) {
+      const st = String(r.status || "PENDING");
+      const tone = /PASS|READY|DONE|FINALIZED|APPROVED/i.test(st)
+        ? "tone-ok"
+        : (/FAIL|BLOCKED|ERROR/i.test(st) ? "tone-err" : "tone-warn");
+      const card = el("div", { className: `handoff-card ${tone}` });
+      const head = el("div", { className: "handoff-card-head" });
+      head.appendChild(el("span", { className: "handoff-role-name" }, r.role));
+      head.appendChild(el("span", { className: "mono-badge" }, st));
+      card.appendChild(head);
+      card.appendChild(el("div", { className: "handoff-card-sub" }, r.title || ""));
+      card.appendChild(el("div", { className: "handoff-card-detail" }, r.detail || ""));
+      if (r.artifact_hash) {
+        card.appendChild(el("div", { className: "agent-role-wait" }, `hash: ${r.artifact_hash}`));
+      } else if (r.claim_boundary) {
+        card.appendChild(el("div", { className: "agent-role-wait" }, r.claim_boundary));
+      }
+      strip.appendChild(card);
+    }
+    const reworkBox = $("reworkCompareSummary");
+    if (reworkBox && board && board.rework_comparison) {
+      const rc = board.rework_comparison;
+      if (rc.has_resolution_diff) {
+        reworkBox.textContent =
+          `返工对照：共 ${rc.revision_count} 次计划修订 · 自动审片已解决 ${rc.resolved_count} 项 / 仍待处理 ${rc.remaining_count} 项 / 未复核 ${rc.unverified_count || 0} 项 / 新增 ${rc.new_count} 项 · 审片意见已执行 ${board.applied_comment_count} 条 / 待处理 ${board.open_comment_count} 条`;
+      } else {
+        reworkBox.textContent =
+          `返工对照：当前计划修订 ${rc.revision_count} 次 · 保留段 ${board.keep_count} / 字幕 ${board.subtitle_count} · 审片意见待处理 ${board.open_comment_count} 条（局部返工并重跑 QA 后将自动显示已解决对照）`;
+      }
+    }
+  }
+
   function renderAll() {
     renderTopbar();
+    renderAgentHandoffStrip();
     renderPipeline();
     renderMonitor();
     renderTimeline();

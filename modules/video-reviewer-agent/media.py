@@ -111,7 +111,24 @@ def parse_srt(path):
     return cues
 
 @heavy_operation
-def prepare(media,out,job=None,subtitles=None,chapters=None,focus=(),interval=30,whisper=None,model=None,asr_ranges=()):
+def safe_sample_times(times, duration, probe):
+    """A timestamp inside container duration may already be past the last video PTS."""
+    from fractions import Fraction
+    video=next((s for s in probe.get("streams",[]) if s.get("codec_type")=="video"),{})
+    try:
+        rate=Fraction(video.get("avg_frame_rate") or video.get("r_frame_rate") or 0)
+        period=float(1/rate) if rate>0 else .1
+    except (ValueError,TypeError,ZeroDivisionError):
+        period=.1
+    try:
+        stop=min(duration,float(video.get("duration")))
+    except (ValueError,TypeError):
+        stop=duration
+    latest=max(0., math.floor((stop-period)*1000+1e-6)/1000)
+    return sorted({min(latest,max(0.,t)) for t in times})
+
+
+def prepare(media,out,job=None,subtitles=None,chapters=None,focus=(),interval=30,whisper=None,model=None,asr_ranges=(),material_source=None):
     guard=require_isolated()
     media=local_file(media); out=Path(out).resolve(); job=Path(job).resolve() if job else None
     if not media.is_file(): raise ValueError('media file missing')
@@ -119,6 +136,15 @@ def prepare(media,out,job=None,subtitles=None,chapters=None,focus=(),interval=30
     mh=sha(media); plan=read(job/'MASTER_EDIT_PLAN.json') if job and (job/'MASTER_EDIT_PLAN.json').exists() else None
     sp=Path(subtitles) if subtitles else (job/'subtitles/semantic-pairs.json' if job and (job/'subtitles/semantic-pairs.json').exists() else None)
     identity={'version':VERSION,'media_sha256':mh,'subtitle_sha256':sha(sp) if sp else None,'plan_sha256':sha(job/'MASTER_EDIT_PLAN.json') if plan else None,'chapters_sha256':sha(chapters) if chapters else None,'focus':list(focus),'interval':interval,'asr_ranges':list(asr_ranges),'model_sha256':sha(model) if model and asr_ranges else None}
+    audit=None
+    if material_source is not None:
+        from studio_preview_evidence import bound_inputs
+        if job or sp!=media.with_suffix('.srt') or chapters:
+            raise ValueError('Material review must be a separate preview with its original subtitles')
+        raw=local_file(material_source)
+        plan,audit=bound_inputs(raw,media)
+        identity.update(plan_sha256=audit['draft_sha256'],material_report_sha256=audit['preview_report_sha256'],
+                        material_source_sha256=audit['source_sha256'])
     existing=out/'package.json'
     if existing.exists():
         prior=read(existing)
@@ -187,10 +213,20 @@ def prepare(media,out,job=None,subtitles=None,chapters=None,focus=(),interval=30
     for t in list(focus)+[s['start'] for s in segs if s['start']>0]:
         times.update(round(t+d,3) for d in [-.5,-.1,0,.1,.5] if 0<=t+d<dur)
     frames=[]; (out/'frames').mkdir(exist_ok=True)
-    for i,t in enumerate(sorted(times)):
-        p=out/'frames'/f'{i:04}_{t:.3f}.jpg'
-        ev.command(['ffmpeg','-v','error','-nostdin','-n','-ss',str(t),'-i',str(media),'-frames:v','1','-q:v','2',str(p)],f'frame_{i:04}',[p])
-        frames.append({'time':t,'timecode':tc(t),'path':str(p)})
+    for i,requested in enumerate(safe_sample_times(times,dur,probe)):
+        # An irregular final interval can still end before the estimated last PTS.
+        # Record the actual retry position instead of labelling it as the tail.
+        for attempt,t in enumerate(dict.fromkeys((requested,max(0.,requested-1)))):
+            p=out/'frames'/f'{i:04}_{t:.3f}.jpg'
+            label=f'frame_{i:04}'+('_earlier' if attempt else '')
+            ev.command(['ffmpeg','-v','error','-nostdin','-n','-ss',str(t),'-i',str(media),'-frames:v','1','-q:v','2',str(p)],label,[p])
+            if p.is_file() and p.stat().st_size:
+                break
+        else:
+            raise ValueError(f'No sample frame near {requested}s')
+        frame={'time':t,'timecode':tc(t),'path':str(p)}
+        if t!=requested: frame['unavailable_requested_time']=requested
+        frames.append(frame)
     write(out/'frames.json',frames)
     from PIL import Image,ImageDraw,ImageFont
     sheets=[]
@@ -211,6 +247,20 @@ def prepare(media,out,job=None,subtitles=None,chapters=None,focus=(),interval=30
         ev.command([str(whisper),'-m',str(model),'-f',str(p),'-l','en','-t','2','-osrt','-ojf','-of',str(prefix)],'asr_'+str(a),[Path(str(prefix)+'.srt'),Path(str(prefix)+'.json')])
         asr.append({'output_range':[a,b],'local_zero':a,'srt':str(prefix)+'.srt','json':str(prefix)+'.json','model_sha256':sha(model),'not_continuous_listening':True})
     write(out/'asr.json',asr)
+    if audit is not None:
+        from studio_preview_evidence import caption_summary
+        from t19_content_sync import verify_segment_content_sync
+        from studio_material_preview import pcm_windows
+        from fractions import Fraction
+        report=read(media.parent/'report.json')
+        checks=pcm_windows(report["runs"],Fraction(report["measurements"]["fps_rational"]))
+        if verify_segment_content_sync(raw,media,checks)!=report['measurements']['audio']:
+            raise ValueError('Source audio windows could not be reproduced')
+        if (sha(raw)!=identity['material_source_sha256'] or sha(sp)!=identity['subtitle_sha256']
+                or bound_inputs(raw,media)!=(plan,audit)):
+            raise ValueError('Preview evidence changed during extraction')
+        audit['caption_summary']=caption_summary(cues,audit['program_boundaries'])
+        write(out/'preview-audit.json',audit)
     artifacts=[p for p in out.rglob('*') if p.is_file() and p.name not in {'package.json','.reviewer.lock'} and '.tmp' not in p.name]
     result={'schema_version':1,'identity':identity,'media':str(media),'duration':dur,'director_job':str(job) if job else None,'prepared_at':now(),'chapters':ch,'frame_count':len(frames),'sheets':sheets,'audio_asr_ranges':asr,'initial_inputs':['probe.json','subtitles.json','mapping.json','onscreen_text.json','chapters.json','shots.json','audio_metrics.json','frames.json','asr.json'],'later_context':str(job) if job else None,'capabilities':{'full_decode':True,'full_audio_measurement':True,'frame_sampling':True,'local_asr':bool(asr),'continuous_audiovisual_perception':False},'artifact_hashes':{str(p):sha(p) for p in artifacts}}
     if sha(media)!=mh: raise ValueError('source media changed during extraction')

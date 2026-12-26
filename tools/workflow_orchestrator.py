@@ -271,11 +271,17 @@ def heavy_slot(label):
         try: yield
         finally: _heavy_local.depth-=1
         return
-    path=Path(os.environ.get('VIDEO_HEAVY_LOCK',str(ROOT/'tools/.heavy-work.lock')))
+    env_lock = os.environ.get('VIDEO_HEAVY_LOCK')
+    path=Path(env_lock) if env_lock else (ROOT/'tools/.heavy-work.lock')
     if not path.parent.is_dir(): path.parent.mkdir(parents=True,exist_ok=True)
     # An initialized OS lock needs only a read handle. This also works for a
     # read-only Reviewer sandbox; the lock content is never a task-state store.
     mode='rb' if path.is_file() and path.stat().st_size else 'a+b'
+    if not env_lock and mode=='a+b' and not os.access(path.parent, os.W_OK):
+        fallback_root = Path(os.environ.get('VIDEO_DIRECTOR_HOME') or tempfile.gettempdir())
+        fallback_root.mkdir(parents=True, exist_ok=True)
+        path = fallback_root / '.heavy-work.lock'
+        mode = 'rb' if path.is_file() and path.stat().st_size else 'a+b'
     with path.open(mode) as f:
         if os.fstat(f.fileno()).st_size==0: f.write(b'0'); f.flush()
         f.seek(0)
@@ -341,6 +347,8 @@ def _complete_qa(job, report, checks):
     silent = manifest.get('studio_task',{}).get('brief',{}).get('audio_policy') == 'intentional_silence'
     try:
         require_candidate_qa_checks(checks, silent=silent)
+        from editorial_auto_review import verify_job_editorial_pass
+        verify_job_editorial_pass(job, report)
     except ValueError:
         return False
     return True
@@ -1139,6 +1147,8 @@ def _verify_revision_qa(job,task,diff,*,require_sealed,media_sha256=None,sealed=
         manifest=read(job/'job_manifest.json')
         silent=manifest.get('studio_task',{}).get('brief',{}).get('audio_policy')=='intentional_silence'
         require_candidate_qa_checks(qa.get('checks'),silent=silent)
+        from editorial_auto_review import verify_job_editorial_pass
+        verify_job_editorial_pass(job,qa)
         verify_qa_frame_bindings(job,qa)
         if clone.get('workflow_kind')=='REVIEWER_REVISION' or manifest.get('managed_revision_id'):
             from revision_transaction import require_complete

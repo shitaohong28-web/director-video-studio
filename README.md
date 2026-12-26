@@ -1,55 +1,75 @@
-# Director Video Studio
+﻿# Director Video Studio
 
-一套本地访谈剪辑工具。Director 负责选题、编排和交付，Reviewer 先独立审片再核对来源。项目用可检查的剪辑方案、媒体摘要和逐阶段记录连接两个角色，保留剪口、字幕和审片意见的对应关系。
+在自己的 Windows 电脑上整理长访谈、比较两版剪法、制作原声预览，并追查某个剪口的声音和画面来自哪里。
 
-**先试跑元数据自检。** 这一步只需要 Python 3.12 或更新版本。完整视频渲染另需 Windows 隔离环境、媒体工具和真实 Agent 会话。仓库提供源码、合成测试与通用配置示例，未附媒体运行时、模型、素材或项目历史。
+**第一次看项目**　从 GitHub 选择 **Code → Download ZIP**，完整解压，双击 [Start.html](Start.html)。点击「打开交互示例」即可试用。只需浏览器，无需登录、联网、安装 Python 或提供素材。在 GitHub 网页上点击 HTML 文件只能查看源码。
 
-## 在项目根目录试运行
+[交互示例](Demo.html) 使用虚构对白。可切换剪辑版本、拖动时间轴，对比字幕返工结果，测试网页禁止自动签发的规则。页面不会运行终端命令、读取私人文件或调用模型。
 
-```sh
-python -B tools/install_studio.py
-python -B tools/public_smoke.py
+## 根据手里已有的材料选择入口
+
+| 目标 | 需要准备 | 运行后可以看到 |
+| --- | --- | --- |
+| 看示例 | 浏览器 | 解压后打开 Start.html |
+| 比较访谈结构 | Python 3.12+、本地文字稿 | 选段、原片时间、问答关系、结构差异和时长 |
+| 制作有声预览 | 再准备带时间码的转录、恒定帧率原片、独立版 FFmpeg 和 ffprobe | 原声 MP4、字幕、来源与技术检查报告 |
+| 检查完整制作链 | 另配 Node、Orkas CLI 和本机审片依赖 | 合成媒体渲染、风险定位、局部返工与复检 |
+| 独立审片 | 完整运行时和支持独立 Agent 的 Codex 会话 | 初评封存后再核对来源。保留待人工看听项 |
+
+普通用户可直接在 **Start.html** 选择「环境检查」「比较方案」或「制作预览」。页面按所选时长、方案和必留原声时间生成命令，文件路径在本机 PowerShell 中输入。下面也提供手工操作方式。
+
+## 第一次运行
+
+在解压出的项目根目录打开 Windows PowerShell，先确认文件来源和脚本内容。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1 --launch-demo
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 doctor
 ```
 
-第一条命令检查本地配置，返回 `METADATA_READY`。第二条在独立临时目录启用默认配置，检索公共知识库，用合成素材标识创建一个 Job，读回状态后清理临时目录。成功时显示 `METADATA_SMOKE_PASS`。这两条命令不下载依赖，也不需要媒体或云账号。
+看到 `READY_OFFLINE_DEMO` 后，打开第一条输出中 `demo.outputs.workbench_html` 指向的文件。离线文字流程不依赖 Git、FFmpeg、付费插件、API 密钥或模型。命令仅对当前进程使用 Bypass。脚本不会自动下载依赖或改写系统 PATH。
 
-可继续试用以下命令。
+- 找不到 Python 时，把当前终端的 `$env:VIDEO_DIRECTOR_PYTHON` 设为真实的 python.exe 绝对路径。不要指向应用商店占位符。
+- 默认私有目录是 `%USERPROFILE%\.video-director`。已有其他版本的配置时，建议传入新的 `--config` 文件，并在之后的命令中沿用它。移动解压目录后核对 `code_root`。
+- 文字示例可用时，完整媒体环境仍可能显示 `PARTIAL`。查看所需能力的单项状态。安装路径、运行时布局和恢复方法见 [依赖说明](DEPENDENCIES.md)。
 
-```sh
-python -B tools/studio_profiles.py context --mode documentary
-python -B tools/studio_knowledge.py search --public-only --query story --limit 2
-python -B modules/video-director-agent/director.py --help
-python -B tools/studio_local.py --help
-python -B -m unittest discover -s tools -v
+## 用自己的访谈比较 A、B 两版
+
+选择本人有权使用的 SRT、JSON 或 TXT。下面的目录每次运行都会使用一个新名称。命令行不需要预先创建这个目录。
+
+```powershell
+$sub = (Read-Host '本机字幕或转录完整路径').Trim().Trim([char]34)
+$person = Read-Host '受访人物'
+$topic = Read-Host '本期主题'
+$out = Join-Path $env:USERPROFILE ('Interview-' + [guid]::NewGuid().ToString('N'))
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 import-interview --transcript $sub --out $out --subject $person --topic $topic --target-duration 210 --option B
+Write-Output $out
 ```
 
-测试使用合成素材描述和隔离目录。通过后仍需在本机分别校验媒体运行时、独立审片和交付许可。
+- `compare.html` 展示按原片顺序和重组后的剪法。`edit_brief.json` 登记两个选项。只读文字分析可查看 `NARRATIVE_ANALYSIS.json`。需要做预览时，请按下一节把原片与转录同时导入新的任务。
+- JSON 可用 `{"segments":[{"start":0,"end":3.2,"speaker":"GUEST","text":"我当时决定留下。"}]}`，时间单位为秒。此处只展示字段，实际需要有足够完整对白。角色不确定时可省去 speaker。支持逐词时间，保留原始时间依据。
+- 普通 TXT 若缺少时间码，结果仅供读稿。只有时间可靠、语境够完整且确实能形成两个版本时，才会生成两版选段。时长是目标值，保护完整问答可能让结果略长。
+- 主题和对白语言不同时，请标记原片中不可丢失的发言位置。可重复添加 `--anchor-second`，每次填一个落在对白里的原片秒数。标记超出时长预算、落在停顿中或无法保留完整语境时，程序会提示调整。标记不会自动证明文意正确。
 
-## 一段访谈怎样进入工作室
+## 从转录制作原声预览
 
-1. **登记与研究。** Director 核对题材、来源、使用范围和既有项目，读取完整转录。先检查来源与素材，再进入剪辑。
-2. **比较剪法。** `tools/plan_drafter.py` 可从两个叙事方案中选一个，记录保留理由和删减范围。分段依据原片时间，字幕投影到节目时间。说话人和音频测量缺证据时保留未知状态。
-3. **本机剪辑与质检。** Director 经过素材确认后渲染审片版，检查画面、音频、字幕、分段同步与剪口连续性。工作台按版本显示意见和返工记录。
-4. **独立审片。** Reviewer 先依据受限证据包给出初评，再核对来源。Director 按意见发起修订。最终交付仍要求人工看听并明确批准对应的媒体和方案。
+在 **Start.html → 制作预览** 填写选项并复制命令。用同一原片的真实字幕，选择单独存放的本地原片。按提示提供 FFmpeg 和 ffprobe 的完整路径、素材授权和时间轴依据。请在 Windows 普通用户账户下运行。命令细节见 [两程序预览配置](DEPENDENCIES.md#轻量预览)。
 
-| 要找的功能 | 代码入口 |
-| --- | --- |
-| 选题、计划与审批 | [Director](modules/video-director-agent/director.py) |
-| 独立审片与证据 | [Reviewer](modules/video-reviewer-agent/reviewer.py) |
-| 派单、恢复与修订 | [工作流协调器](tools/workflow_orchestrator.py) |
-| 创作方案与审片规则 | [V3 创作说明](modules/video-director-agent/editorial-quality/v3/ARCHITECTURE.md) |
-| 字幕与分段同步 | [字幕检查](tools/subtitle_guard.py) · [同步测量](tools/t19_content_sync.py) |
-| 配置继承与回退 | [配置指南](profiles/README.md) |
+1. 导入时带上 `--media`，绑定原片与转录摘要。检查 `compare.html`，留意开头有没有先给结论却丢掉问题，转折和结尾有没有保留限定条件。
+2. `interview-draft --preview` 在无网络 AppContainer 中按帧剪辑，保留原声，生成 `draft_plan.json`、`material-preview/preview.mp4`、`preview.srt`、`review.html` 和 `report.json`。字幕为可切换轨道，也可在播放器里自行加载同目录 SRT。
+3. 检查输出中的 `status`、`acl_cleanup` 和 `result`。启动成功时分别应看到 `PASS`、`REVOKED` 和草稿状态 `DRAFT_ONLY`。预览仍需人工看听。时间戳不规则、来源变化或关键技术检查失败会阻止正常交付。不要覆盖原任务来掩盖差异。
 
-## 配置完整媒体流程
+打开 `material-preview/review.html` 即可播放本地试片。点击剪口、短字幕或低声段会从该点前两秒开始回放。短句检查取连续片段内 0.25 至 1 秒的原始话轮，按时长从短到长最多查 48 处。低声提示只说明信号弱。请把此页面和试片一起保存在私有目录，页面包含预览字幕。
 
-请将私有配置、素材、缓存、任务与审片结果都放在 Git 仓库之外。默认配置目录为用户目录下的 `.video-director`，可以设置 `VIDEO_DIRECTOR_HOME`。从 [环境示例](profiles/environment.example.json) 复制模板到私有配置目录，命名为 `environment.json`，填写本机实际路径。
+预览沿用输入转录，没有自动翻译或替人纠正识别错误。部分英文长行会在逐词时码可核对的位置重新断句，过快的对白和未识别的说话人仍需逐条检查。系统会检查时间戳、字幕可读性、相应原片的画面区域和部分音频窗口。局部波形一致只能说明已测区间的声音对应。请完整核听短句、剪口、低声段和人名，并核对口型。
 
-- 媒体入口为 `tools/studio_local.py`，要求独立的纯代码 Git 工作树、Windows AppContainer 和已创建的专用输出目录。下载源码压缩包时，可在解压的专用目录运行 `git init`。
-- `installed_runtime` 指向用户单独准备并验证的工具目录。启动器会检查 `installed-tools.json`，使用 `ffmpeg/ffmpeg.exe`、`ffmpeg/ffprobe.exe`、`node/node.exe` 和兼容的 Orkas CLI。具体路径见[启动器](tools/studio_local.py)。`reviewer_runtime` 需要相应的 `vendor` 依赖目录。可选的 Whisper 转录还需本地程序、模型和全 ASCII 临时工作路径。
-- 真实多 Agent 审片需要能独立派单、记录身份与返回结果的 Codex 环境。角色说明见 [Director 规范](modules/video-director-agent/skill/SKILL.md) 和 [Reviewer 规范](modules/video-reviewer-agent/skill/SKILL.md)。运行 Python 自检不会创建原生审片会话。
-- 默认关闭生成服务。需要外部提交或付费时，应单独核对素材权限、预算和本人授权。
+## 如何核实工作流
+
+- 完整运行时可执行 [合成媒体自检](DEPENDENCIES.md#完整媒体自检)，查看实际渲染前后的时间线、缓存复用和复检证据。示例不会创建可发布成片。
+- 在启用原生 Agent 的工作区，Director 按 [项目约定](AGENTS.md) 主控。用 `preview-review` 生成只读审片任务后，协调器分两次派给独立 Reviewer。任务就绪、Agent 已执行、技术检查通过和本人批准分别记录。普通 Python 脚本不会启动或冒充真实 Agent。
+- 审片证据留在本机。独立 Agent 只接收限定文字摘要、测量结果和文件标识，可能含少量对白摘录。没有相应授权时请只运行本地工具。封存初评后才提供原片时间映射。网页和自动检查均无权批准 FINAL。
+- [开发与发布核对](RELEASE_CHECKLIST.md) 包含源码自测和公开范围验证。Windows 已做本机验证，macOS、Linux 和不同机器上的运行时兼容性尚未全面验证。
 
 ## 公开范围
 
-本仓库供公开查看，未附单独的开源许可证。外部依赖、素材和模型不随源码分发。详见[第三方组件说明](THIRD_PARTY_NOTICES.md)和[源码导出检查](RELEASE_CHECKLIST.md)。
+此仓库供公开查看与评估，未附单独开源许可证。仅提供通用代码、模板、虚构示例和测试。第三方程序、模型权重、用户配置、历史项目和私人音画不随仓库分发。详见 [第三方组件说明](THIRD_PARTY_NOTICES.md)。

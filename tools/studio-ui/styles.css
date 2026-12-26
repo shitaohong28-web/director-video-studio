@@ -1187,10 +1187,75 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+/* R16+ 多 Agent 任务流转总览条与审片能力徽章 */
+.handoff-strip-panel {
+  border-color: rgba(245, 158, 11, 0.28);
+}
+.handoff-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-track);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.handoff-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--amber), var(--emerald));
+  transition: width 220ms ease;
+}
+.handoff-role-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.handoff-card {
+  background: var(--bg-track);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  min-width: 0;
+}
+.handoff-card.tone-ok { border-color: rgba(16, 185, 129, 0.45); }
+.handoff-card.tone-warn { border-color: rgba(245, 158, 11, 0.48); }
+.handoff-card.tone-err { border-color: rgba(239, 68, 68, 0.5); }
+.handoff-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.handoff-role-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.handoff-card-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.handoff-card-detail {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.rework-compare-banner {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--hairline);
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
 @media (max-width: 1280px) {
   .workspace-grid { grid-template-columns: minmax(0, 1fr); }
   .center-stage { order: -1; }
-  .stage-grid, .four-dim-grid, .split-two, .diff-columns, .agent-role-grid { grid-template-columns: minmax(0, 1fr); }
+  .stage-grid, .four-dim-grid, .split-two, .diff-columns, .agent-role-grid, .handoff-role-grid { grid-template-columns: minmax(0, 1fr); }
   .topbar { flex-wrap: wrap; }
 }
 

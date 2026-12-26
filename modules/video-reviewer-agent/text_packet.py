@@ -9,7 +9,7 @@ from media import read,write,sha,tc
 def validate_initial_fields(value):
     """Reject misplaced later-phase instructions and private catalog references."""
     import re
-    forbidden = {'localsourceanchors','sourcemapping','sourcecapturecontext','asrrows','recommendedmethod','recommendedmethods','directorrecommendation','directorverdict',
+    forbidden = {'materialpreviewobservations','registeredtranscript','sourcecontext','localsourceanchors','sourcemapping','sourcecapturecontext','asrrows','recommendedmethod','recommendedmethods','directorrecommendation','directorverdict',
                  'directorjudgment','directornotes','directoropinion','recommendedverdict','suggestedverdict',
                  'handoffverdict','guidingnotes','reviewerhint','expectedverdict',
                  'selfevaluation','priorverdict','directoranswer','knowledgeanswer',
@@ -38,6 +38,93 @@ def validate_initial_fields(value):
             if private_dir_re.search(path) or forbidden_file_re.search(path):
                 raise ValueError('independent review received a private or later-phase path')
     visit(value)
+
+
+def _bound_auto_summary(job, manifest, media_hash):
+    """Later-phase facts only. Never promote unattached text to measured QA."""
+    from revision_transaction import require_local
+    import editorial_auto_review as engine
+    import video_workflow as wf
+    job = Path(job).resolve()
+    path = require_local(job, 'qa/automated.json')
+    raw = path.read_bytes()
+    qa = json.loads(raw)
+    auto = qa.get('auto_review') or {}
+    plan_hash = manifest.get('review', {}).get('plan_hash')
+    if (not plan_hash or qa.get('plan_hash') != plan_hash or auto.get('plan_hash') != plan_hash
+            or qa.get('review_sha256') != media_hash or auto.get('media_sha256') != media_hash
+            or auto.get('engine_version') != engine.VERSION):
+        return None
+    stage = (manifest.get('stages') or {}).get('qa') or {}
+    registered = (stage.get('status') == 'DONE'
+                  and stage.get('output_hashes', {}).get(str(path)) == hashlib.sha256(raw).hexdigest())
+    plan_path = require_local(job, wf.PLAN_NAME)
+    plan = read(plan_path) if plan_path.is_file() else None
+    if plan is not None and wf.sha256_json(plan) != plan_hash:
+        return None
+    if not registered:
+        # Older standalone text diagnostics can describe counts only.
+        if stage or qa.get('automated_pass') is not None or auto.get('status') in {'PASS', 'REVIEW_ADVISORIES'}:
+            return None
+        return {'status':'UNVERIFIED_TEXT_ONLY', 'registered':False,
+                'counts':{k:v for k,v in auto.get('counts',{}).items() if type(v) is int},
+                'dimensions':{'human_lipsync':{'status':'HUMAN_REQUIRED'}},
+                'claim_boundary':'No registered media measurements'}
+    if qa.get('automated_pass') is True:
+        engine.verify_job_editorial_pass(job, qa)
+    elif auto.get('status') != 'FAIL':
+        return None
+    summary = {
+        'registered':True, 'qa_sha256':hashlib.sha256(raw).hexdigest(),
+        'engine_version':auto.get('engine_version'), 'status':auto.get('status'),
+        'counts':auto.get('counts'), 'dimensions':auto.get('dimensions'),
+        'measurement_coverage':auto.get('measurement_coverage'),
+        'top_priority_issues':[
+            {k:row.get(k) for k in ('issue_id','code','severity','program_range_sec',
+                                    'source_range_sec','merged_count','confidence_basis')}
+            for row in (auto.get('top_priority_issues') or [])[:8]
+        ],
+        'resolution_diff':None,
+        'claim_boundary':'Technical measurements only. Independent perception and human approval remain separate.',
+    }
+    diff = auto.get('resolution_diff')
+    if isinstance(diff,dict):
+        summary['resolution_diff'] = {k:diff.get(k) for k in (
+            'resolved_count','remaining_count','new_count','unverified_count')}
+    return summary
+
+
+def _current_story_facts(job, manifest, plan_hash):
+    """Never send creative instructions, preferred answers or the unselected transcript."""
+    import video_workflow as wf
+    from revision_transaction import require_local
+    import plan_drafter as pd
+    job = Path(job).resolve()
+    path = require_local(job, 'research/run.json')
+    stage = (manifest.get('stages') or {}).get('research') or {}
+    if not path.is_file() or stage.get('status') != 'DONE':
+        return None
+    raw = path.read_bytes()
+    plan = read(require_local(job, wf.PLAN_NAME))
+    if (wf.sha256_json(plan) != plan_hash or (plan.get('workflow') or {}).get('content_profile') != 'interview'
+            or stage.get('output_hashes',{}).get(str(path)) != hashlib.sha256(raw).hexdigest()):
+        return None
+    # This phase is text-only. Never follow a source or ASR path outside the packet.
+    audit = pd.audit_plan_narrative(json.loads(raw), plan)
+    doc = plan.get('structural_options') or {}
+    opts = doc.get('option_comparison') or {}
+    return {
+        'scope':'TRANSCRIPT_AND_EDIT_TIMES_ONLY','plan_hash':plan_hash,
+        'status':audit['status'], 'duration_fit':audit.get('duration_fit'),
+        'speech_metrics':audit.get('speech_metrics'),
+        'relisten_source_ranges':[r.get('source_range_sec') for r in audit['relisten_ranges'][:12]],
+        'defect_codes':sorted({r['code'] for r in audit['defects']}),
+        'original_option_timings':[
+            {'option_index':i+1, 'selected':o.get('option_id')==doc.get('selected_option_id'),
+             'duration_fit':(opts.get('duration_fit') or {}).get(o.get('option_id')),
+             'speaker_unknown_ratio':(opts.get('unknown_speaker_ratio') or {}).get(o.get('option_id'))}
+            for i,o in enumerate((doc.get('options') or [])[:2])],
+    }
 
 
 def _previous_dispatch(target, phase):
@@ -231,6 +318,19 @@ def export(package,out,perception=None,audio=None,phase='independent'):
         rows=[r for r in cues if r['start']<b and r['end']>a]
         focus.append({'start':a,'end':b,'subtitle_excerpt':[{'cue':r['id'],'start':r['start'],'end':r['end'],'en':r.get('en',r.get('text',''))[:180],'zh':r.get('zh','')[:120]} for r in rows]})
     data={'policy':'LOCAL_MEDIA_ONLY','media_sha256':p['identity']['media_sha256'],'duration':p['duration'],'phase':phase,'chapters':chapters,'focus_text':focus,'limitations':['text anchors cannot prove complete narrative comprehension','full PCM measurements and ASR do not mean human listening','never open/upload raw frames, audio, video or embeddings in a cloud context'],'raw_media_disclosure':False,'provenance':{'subtitle_sha256':subtitle_hash,'package_sha256':package_hash}}
+    if p['identity'].get('material_report_sha256'):
+        audit,audit_hash=_snapshot(base/'preview-audit.json')
+        for name,observed in (('preview-audit.json',audit_hash),('subtitles.json',subtitle_hash)):
+            if p['artifact_hashes'].get(str((base/name).resolve()))!=observed:
+                raise ValueError('unsealed material preview audit or captions')
+        if (audit['candidate_sha256']!=p['identity']['media_sha256']
+                or audit['source_sha256']!=p['identity']['material_source_sha256']
+                or audit['draft_sha256']!=p['identity']['plan_sha256']
+                or audit['preview_report_sha256']!=p['identity']['material_report_sha256']):
+            raise ValueError('inconsistent preview evidence')
+        data['caption_timing_summary']=audit['caption_summary']
+        if phase=='source_check':
+            data['material_preview_observations']={k:v for k,v in audit.items() if k!='caption_summary'}
     if complete_text:
         included=[a['cue'] for chapter in chapters for a in chapter['text_anchors']]
         if [c['id'] for c in cues]!=included or len(set(included))!=len(cues):
@@ -294,6 +394,9 @@ def export(package,out,perception=None,audio=None,phase='independent'):
         gate=read(p['local_vlm_gate']); data['local_vlm_gate']={k:gate[k] for k in ['automatic_semantic_use','reason','validated_findings','false_or_unreliable_claims','limits']}
     if phase=='source_check':
         data['source_mapping'],mapping_hash=_snapshot(base/'mapping.json')
+        if (p['identity'].get('material_report_sha256')
+                and p['artifact_hashes'].get(str((base/'mapping.json').resolve()))!=mapping_hash):
+            raise ValueError('unsealed material preview mapping')
         data['mapping_rule']='output_time - segment.start + source_range.in_sec; only inside corresponding segment; never a constant URL time offset'
         clock = data.get('sync_inventory',{}).get('time_mapping')
         mapping = data['source_mapping']
@@ -321,7 +424,42 @@ def export(package,out,perception=None,audio=None,phase='independent'):
                     'claim_boundary':'Declared/hash-bound provenance and intended motion, not observed semantic or license verification'}
                 data['provenance']['source_manifest_sha256']=sha(job/'source_manifest.json')
             q=read(job/'QA.json') if (job/'QA.json').exists() else {}
-            data['later_technical_qa']={'same_review_hash':matched,'qa_sha256':sha(job/'QA.json') if q else None,'checks':q.get('checks',[]),'pending_human':q.get('pending_human',[]),'claim_boundary':'technical checks are not aesthetic approval'}
+            later_qa={'same_review_hash':matched,'qa_sha256':sha(job/'QA.json') if q else None,'checks':q.get('checks',[]),'pending_human':q.get('pending_human',[]),'claim_boundary':'technical checks are not aesthetic approval'}
+            old_dispatch = target.exists() and _previous_dispatch(target,phase)
+            if matched and old_dispatch:
+                sealed_later = read(target).get('later_technical_qa') or {}
+                for name in ('auto_review_summary', 'review_capabilities', 'narrative_checks'):
+                    if name in sealed_later:
+                        later_qa[name] = sealed_later[name]
+            if matched and not old_dispatch and (job / 'qa/automated.json').is_file():
+                try:
+                    summary = _bound_auto_summary(job, manifest, p['identity']['media_sha256'])
+                    if summary:
+                        later_qa['auto_review_summary'] = summary
+                except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError):
+                    later_qa['auto_review_binding'] = 'UNVERIFIED'
+            if matched and not old_dispatch and (job/'research/run.json').is_file():
+                try:
+                    facts = _current_story_facts(job, manifest, manifest['review']['plan_hash'])
+                    if facts:
+                        later_qa['narrative_checks'] = facts
+                except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError, ArithmeticError):
+                    later_qa['narrative_checks'] = {'status':'UNKNOWN'}
+            if matched and not old_dispatch and isinstance(manifest.get('review_capabilities_config'), dict):
+                try:
+                    import review_capabilities as rcap
+                    rcfg = manifest['review_capabilities_config']
+                    later_qa['review_capabilities'] = rcap.detect_review_capabilities(
+                        model_name=rcfg.get('model_name'),
+                        enable_native_av=rcfg.get('enable_native_av') is True,
+                        privacy_policy=str(rcfg.get('privacy_policy') or 'LOCAL_MEDIA_ONLY'),
+                        media_consent=rcfg.get('media_consent'),
+                        media_sha256=p['identity']['media_sha256'],
+                        plan_hash=manifest.get('review', {}).get('plan_hash'),
+                    )
+                except Exception:
+                    pass
+            data['later_technical_qa']=later_qa
     if (phase=='source_check' and p.get('director_job') and matched
             and (manifest.get('identity') or {}).get('platform')=='local_test'
             and not manifest.get('studio_task')

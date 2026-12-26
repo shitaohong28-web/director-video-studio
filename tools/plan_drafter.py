@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+from collections import Counter
 from fractions import Fraction
 import json
 import math
@@ -58,7 +59,7 @@ def _normalize_transcript_rows(research: dict[str, Any]) -> list[dict[str, Any]]
     duration = p0.parse_rational((research.get("meta") or {}).get("duration_seconds", 0))
     rows: list[dict[str, Any]] = []
     for idx, row in enumerate(raw_rows):
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or ("start" not in row and "seconds" not in row):
             continue
         start = p0.parse_rational(row.get("start", row.get("seconds", 0)))
         if "end" in row and row["end"] is not None:
@@ -83,12 +84,113 @@ def outward_frame_range(start: Any, end: Any, fps: Any = "30000/1001") -> list[s
 
 
 def _frame_period(source: dict[str, Any]) -> Fraction:
-    fps = p0.parse_rational((source.get("probe") or {}).get("fps_rational") or 0)
+    probe = source.get("probe") or {}
+    # 优先采用原片的精确时间基。只有标明整数帧率时才可由普通 fps 补足。
+    raw = probe.get("fps_rational") or (source.get("timebase") or {}).get("fps_rational")
+    if not raw and probe.get("fps"):
+        estimate = p0.parse_rational(probe["fps"])
+        if estimate.denominator == 1:
+            raw = estimate
+    fps = p0.parse_rational(raw or 0)
     return 1 / fps if fps > 0 else Fraction(0)
 
 
 def _is_lexical(word: str) -> bool:
-    return bool(p0._spoken_text(re.sub(r"\[(?:MUSIC|BLANK_AUDIO|SILENCE|APPLAUSE|LAUGHTER)\]", "", word, flags=re.I)))
+    # Only standalone stage directions. Keep speech next to a tag and
+    # parenthesized dialogue whose text is not a known non-speech marker.
+    clean = word.lstrip("> \t")
+    clean = re.sub(r"\[[^\]\r\n]*\]|【[^】\r\n]*】", "", clean).strip()
+    marker = (r"(?:blank[_ ]audio|no[_ ]audio|silence|music|applause|laughter|noise|crosstalk|"
+              r"inaudible|unintelligible|无声|静音|空白音频|背景音乐|音乐|掌声|笑声|鼓掌|听不清)")
+    if re.fullmatch(marker, clean, flags=re.I):
+        return False
+    clean = re.sub(r"[（(<]\s*" + marker + r"(?:\s+[^）)>]*)?\s*[）)>]", "", clean, flags=re.I)
+    return bool(p0._spoken_text(clean))
+
+
+def _word_rows(payload: Any) -> list[dict[str, Any]]:
+    # 有的导入同时带顶层词表和分句词表，不能让空的顶层 words 掩盖分句证据。
+    entries = p0.flatten_words(payload)
+    if isinstance(payload, dict) and isinstance(payload.get("words"), list) and payload.get("segments"):
+        entries.extend(p0.flatten_words({"segments": payload["segments"]}))
+    return entries
+
+
+def _registered_words(job: Path, source: dict[str, Any]) -> list[dict[str, Any]]:
+    return _word_rows(_read_json(job / source["words_path"])) if source.get("words_path") else []
+
+
+def _lexical_words(research: dict[str, Any], extra=None) -> list[dict[str, Any]]:
+    entries = _word_rows(research.get("transcript") or {}) + (extra or [])
+    # 词表中的单个 Music 可能是作品名称的一部分。只有明确的舞台标记才排除。
+    unique = {}
+    for w in entries:
+        if _is_lexical(w["word"]) or re.fullmatch(
+                r"(?:music|silence|noise|applause|laughter|音乐|掌声|笑声)", w["word"].strip(), re.I):
+            key = (p0.parse_rational(w["start"]), p0.parse_rational(w["end"]), w["word"])
+            unique.setdefault(key, w)
+    return list(unique.values())
+
+
+def _whole_row_words(row, start, end, words):
+    """只用计时和逐词正文均完整的行证明被移动的亚帧里没有割掉讲话。"""
+    left, right = max(start, row["start"]), min(end, row["end"])
+    matched = []
+    for w in words:
+        a, b = p0.parse_rational(w["start"]), p0.parse_rational(w["end"])
+        if a >= row["end"] or b <= row["start"]:
+            continue
+        if not left <= a < b <= right:
+            return False
+        matched.append((a, b, p0._spoken_text(w["word"])))
+    expected = p0._spoken_text(row["text"])
+    return bool(expected and expected == "".join(text for _, _, text in sorted(matched)))
+
+
+def _project_rows(rows, start, end, run_start, run_end, frame):
+    overlapping = [r for r in rows if r["start"] < end and r["end"] > start]
+    if frame:
+        overlapping = [r for r in overlapping
+                       if not (r["start"] < run_start and r["end"] - run_start < frame
+                               or r["end"] > run_end and run_end - r["start"] < frame)]
+    owned = [r for r in overlapping if r["start"] >= start or start == run_start]
+    return owned, overlapping
+
+
+def quote_evidence(job, source, research, plan):
+    """Use the draft's row ownership at reordered cuts without extending a quote on faith."""
+    rows = _normalize_transcript_rows(research)
+    frame = _frame_period(source)
+    keeps = p0.active_keep_segments(plan)
+    spans = [_span(seg["spec"]) for seg in keeps]
+    words = _lexical_words(research, _registered_words(job, source))
+    result = {}
+    for i, (start, end) in enumerate(spans):
+        if not i or spans[i-1][1] != start:
+            run_start, run_end = start, end
+            for a, b in spans[i+1:]:
+                if a != run_end:
+                    break
+                run_end = b
+        matched, overlapping = _project_rows(rows, start, end, run_start, run_end, frame)
+        corpus = []
+        for row in matched or overlapping:
+            if row["start"] < run_start or row["end"] > run_end:
+                # A sub-frame timestamp mismatch does not prove that the speech survived it.
+                if (not frame or run_start - row["start"] >= frame or row["end"] - run_end >= frame
+                        or (row["start"] < run_start and run_start % frame)
+                        or (row["end"] > run_end and run_end % frame)
+                        or not _whole_row_words(row, run_start, run_end, words)):
+                    raise PlanDraftError(f"DRAFT_QUOTE_UNSUPPORTED: {keeps[i]['id']} 缺少共边逐词依据")
+            corpus.append(row["text"])
+        result[keeps[i]["id"]] = " ".join(corpus)
+    return result
+
+
+def _owns_program_words(plan):
+    options = plan.get("structural_options") or {}
+    alignment = (options.get("frame_alignment") or {}).get(options.get("selected_option_id")) or {}
+    return alignment.get("status") == "ALIGNED"
 
 
 def _check_speech_cuts(
@@ -116,25 +218,26 @@ def _check_speech_cuts(
         if p0.decision_for_segment(seg) == "DELETE":
             edges.update(p0.parse_rational(seg["spec"][k]) for k in ("in_sec", "out_sec"))
 
-    transcript = research.get("transcript") or {}
-    words = p0.flatten_words(transcript)
-    if source.get("words_path"):
-        path = Path(source["words_path"])
-        words.extend(p0.flatten_words(_read_json(path if path.is_absolute() else job / path)))
-    elif not words and re.fullmatch("[0-9a-f]{64}", str(source.get("sha256", ""))):
+    words = _lexical_words(research, _registered_words(job, source))
+    if not source.get("words_path") and not words and re.fullmatch("[0-9a-f]{64}", str(source.get("sha256", ""))):
         # 使用同一已登记源的校验缓存。program words 有自己的剪辑归属，不能当作完整源词表。
         cache = p0.cache_dir(job, source["sha256"])
         if (cache / "metadata.json").is_file() and (cache / "words.json").is_file():
             digest, _, cached = p0._read_asr_cache(job, Path(source["media_path"]), plan=plan)
             if digest != source["sha256"]:
                 raise PlanDraftError("DRAFT_SOURCE_HASH_MISMATCH: 缓存与登记源不一致")
-            words = p0.flatten_words([w for w in cached if "segment_id" not in w])
+            words = _lexical_words(research, p0.flatten_words([w for w in cached if "segment_id" not in w]))
 
-    words = [w for w in words if _is_lexical(w["word"])]
     ranges = [(r["start"], r["end"], "转录句") for r in rows]
     ranges.extend((p0.parse_rational(w["start"]), p0.parse_rational(w["end"]), "词") for w in words)
     frame = _frame_period(source)
     reviews, risks = [], []
+    if _owns_program_words(plan):
+        for raw in continuous:
+            point = p0.parse_rational(raw)
+            for start, end, kind in ranges:
+                if kind == "词" and start < point < end:
+                    risks.append(f"{float(point):.6f}s 共边切入原词 [{float(start):.6f}, {float(end):.6f}]")
     for t in sorted(edges):
         for start, end, kind in ranges:
             if not start < t < end:
@@ -155,6 +258,8 @@ def _check_speech_cuts(
         "checked_source_boundaries_sec": [p0.format_rational(t) for t in sorted(edges)],
         "transcript_rows_checked": len(rows), "timed_words_checked": len(words),
         "word_evidence": "AVAILABLE_INTERVALS_ONLY" if words else "UNKNOWN",
+        "registered_words": bool(source.get("words_path")),
+        "word_evidence_sha256": p0.sha256_json(words) if words else None,
         "human_listening_required": True,
     }
 
@@ -171,17 +276,44 @@ def check_speech_cuts(job: Path, plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def draft_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
-    """保留既有单方案；双方案用 brief.structural_options 和可选 selected_option_id。"""
+    """手工时间线优先。没有时间线的访谈需求通过同一个双方案入口生成和选版。"""
     job = Path(job).absolute()
     if not isinstance(brief, dict):
         raise PlanDraftError("DRAFT_INVALID_BRIEF: brief 必须是 JSON 对象")
+    if (not brief.get("keeps") and "structural_options" not in brief
+            and brief.get("kind") != "LONG_INTERVIEW_DUAL_STRUCTURAL_OPTIONS"
+            and (brief.get("auto_structural_options") is True or brief.get("content_profile") == "interview"
+                 or "target_duration_sec" in brief)):
+        research = _read_json(job / "research/run.json")
+        source = _read_json(job / "source_manifest.json")
+        words = _registered_words(job, source)
+        options = suggest_dual_structural_options(
+            research, target_duration_sec=brief.get("target_duration_sec"),
+            goal=brief.get("goal") or (brief.get("story") or {}).get("one_big_question"),
+            source_words=words,
+        )
+        for opt in options["options"]:
+            for key in ("brolls", "narrations"):
+                if key in brief:
+                    opt[key] = copy.deepcopy(brief[key])
+            for key, value in (brief.get("story") or {}).items():
+                if value:
+                    opt["story"][key] = copy.deepcopy(value)
+        return draft_plan_from_structural_options(
+            job, options, selected_option_id=brief.get("selected_option_id"), extra_brief=brief,
+        )
     if "structural_options" in brief or brief.get("kind") == "LONG_INTERVIEW_DUAL_STRUCTURAL_OPTIONS":
         return draft_plan_from_structural_options(
             job, brief.get("structural_options", brief),
             selected_option_id=brief.get("selected_option_id"),
             extra_brief={k: v for k, v in brief.items() if k not in {"structural_options", "kind", "options"}},
         )
-    return _draft_single_plan(job, brief)
+    plan = _draft_single_plan(job, brief)
+    if "target_duration_sec" in plan:
+        plan["draft_provenance"]["narrative_coherence"] = audit_plan_narrative(
+            _read_json(job / "research/run.json"), plan, job=job,
+        )
+    return plan
 
 
 def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
@@ -194,6 +326,9 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
 
     source = _read_json(source_path)
     research = _read_json(research_path)
+    if ((research.get("meta") or {}).get("timing_basis") == "estimated" or
+            any(row.get("timing_basis") == "estimated" for row in (research.get("transcript") or {}).get("segments", []))):
+        raise PlanDraftError("DRAFT_TIMECODES_REQUIRED: 估算时间不能用于剪辑，请先核对原片时间。")
     media_path = source.get("media_path")
     source_sha = source.get("sha256")
     probe = source.get("probe") or {}
@@ -212,6 +347,15 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
     transcript_rows = _normalize_transcript_rows(research)
     if not transcript_rows:
         raise PlanDraftError("DRAFT_MISSING_EVIDENCE: research/run.json 缺少带时间轴的字幕段")
+
+    # A speaker label on an imported transcript identifies a turn, not a
+    # verified person's name. Preserve distinctions using stable anonymous slots.
+    slots = {}
+    if (research.get("meta") or {}).get("origin") == "local_user_import":
+        for row in transcript_rows:
+            label = _speaker(row)
+            if label != "UNKNOWN_SPEAKER" and label not in slots:
+                slots[label] = f"SPEAKER_{len(slots) + 1}"
 
     auto_protect_pivots = brief.get("auto_protect_pivots", True) is not False
     generate_subtitles = brief.get("generate_subtitles", True) is not False
@@ -255,6 +399,8 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
     # 2) 处理 KEEP 保留段，自动计算精确节目时间轴、核对原话、自动保护转折/限定语并起草字幕
     cursor = Fraction(0)
     sub_counter = 1
+    caption_offsets = []
+    preview_only = brief.get("material_preview_only") is True
     frame = _frame_period(source)
     run_end = Fraction(0)
     for idx, krow in enumerate(keeps_in, 1):
@@ -280,14 +426,7 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
                 if not isinstance(following, dict) or p0.parse_rational(following["in_sec"]) != run_end:
                     break
                 run_end = p0.parse_rational(following["out_sec"])
-        overlapping_rows = [row for row in transcript_rows if row["start"] < k_out and row["end"] > k_in]
-        if frame:
-            overlapping_rows = [
-                row for row in overlapping_rows
-                if not (row["start"] < run_start and row["end"] - run_start < frame
-                        or row["end"] > run_end and run_end - row["start"] < frame)
-            ]
-        matched_rows = [row for row in overlapping_rows if row["start"] >= k_in or k_in == run_start]
+        matched_rows, overlapping_rows = _project_rows(transcript_rows, k_in, k_out, run_start, run_end, frame)
         before_rows = [row for row in transcript_rows if row["end"] <= k_in + Fraction(1, 100)]
         after_rows = [row for row in transcript_rows if row["start"] >= k_out - Fraction(1, 100)]
         context_before = (
@@ -364,6 +503,8 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
         for opt_key in ("attribution", "speaker_id", "speaker_verified", "cut_why", "structural_option_id"):
             if krow.get(opt_key) is not None:
                 seg_row[opt_key] = copy.deepcopy(krow[opt_key])
+        if slots and not seg_row.get("speaker_verified") and seg_row.get("speaker_id") in slots:
+            seg_row["speaker_id"] = slots[seg_row["speaker_id"]]
         segments.append(seg_row)
         order += 1
 
@@ -379,11 +520,14 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
                 "speaker": raw.get("speaker") or raw.get("speaker_id") or "UNKNOWN_SPEAKER",
                 "speaker_verified": raw.get("speaker_verified") is True,
             }
+            if slots and not turn["speaker_verified"]:
+                turn["speaker"] = slots.get(_speaker(row), "UNKNOWN_SPEAKER")
             for key in ("asr_confidence", "dialect_or_homophone_flag", "manual_correction", "mode"):
                 if key in raw:
                     turn[key] = copy.deepcopy(raw[key])
             dialogue_turns.append(turn)
             if generate_subtitles:
+                caption_offsets.append(k_in - cursor)
                 reflowed = subtitle_guard.reflow_subtitle_text(
                     row["text"], max_units_per_line=sub_max_units, max_lines=sub_max_lines
                 )
@@ -397,6 +541,12 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
                 sub_counter += 1
 
         cursor += seg_dur
+
+    layout = None
+    if preview_only and generate_subtitles and sub_max_lines == 2:
+        from interview_captions import layout as layout_captions
+        entities, layout = layout_captions(entities, dialogue_turns, caption_offsets,
+                                           _lexical_words(research), sub_max_units)
 
     # 3) 可选补充画面 B-roll（可解释、可追溯）
     for idx, brow in enumerate(brief.get("brolls") or [], 1):
@@ -472,7 +622,7 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
         "story": {
             "one_big_question": str(story["one_big_question"]).strip(),
             "one_big_answer": str(story["one_big_answer"]).strip(),
-            "full_source_understood": True,
+            "full_source_understood": not preview_only,
         },
         "workflow": {
             "content_profile": brief.get("content_profile", "dialogue"),
@@ -491,13 +641,19 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
         "tracks": copy.deepcopy(brief.get("tracks") or {}),
         "patch_revision": 0,
     }
+    if brief.get("target_duration_sec") is not None:
+        plan["target_duration_sec"] = _target(brief["target_duration_sec"])
     if brief.get("chunk_cache"):
         plan["chunk_cache"] = copy.deepcopy(brief["chunk_cache"])
     if "audio_mix" in brief:
         plan["audio_mix"] = copy.deepcopy(brief["audio_mix"])
+    if preview_only:
+        plan["draft_provenance"]["material_preview_only"] = True
+        plan["draft_provenance"]["caption_layout"] = layout
     plan["draft_provenance"]["speech_cut_check"] = _check_speech_cuts(
         job, source, research, transcript_rows, plan
     )
+    _check_decisions(keeps_in, brief.get("deletes") or [])
 
     errors = p0.validate_plan(plan)
     if errors:
@@ -627,7 +783,20 @@ VALID_ATTRIBUTIONS = {
     "interviewer_question",
     "interviewer_commentary",
     "editorial_inference",
+    "unknown_speaker",
+    "mixed_dialogue",
 }
+
+
+def _span(obj: dict[str, Any]) -> tuple[Fraction, Fraction]:
+    return p0.parse_rational(obj["in_sec"]), p0.parse_rational(obj["out_sec"])
+
+
+def _check_decisions(keeps: list[dict[str, Any]], deletes: list[dict[str, Any]]) -> None:
+    retained = _merge_intervals([_span(k) for k in keeps])
+    for d in deletes:
+        if _interval_overlap_sec(retained, [_span(d)]):
+            raise PlanDraftError(f"STRUCTURAL_KEEP_DELETE_CONFLICT: {d.get('id', 'DELETE')} 与保留原声区间重叠")
 
 
 def analyze_interview_narrative(research: dict[str, Any]) -> dict[str, Any]:
@@ -823,8 +992,17 @@ def build_dual_structural_options(
                 f"STRUCTURAL_NARRATION_DOMINATES: 方案 {oid} 旁白占比 {nar_ratio:.2%} 超过上限 {max_narration_ratio:.0%}，应以人物原声为主体"
             )
         omitted = opt.get("omitted_sections")
-        if not isinstance(omitted, list) or not omitted:
+        _check_decisions(keeps, opt.get("deletes") or [])
+        if not isinstance(omitted, list) or (not omitted and any(
+                not any(s <= row["start"] and row["end"] <= e for s, e in _merge_intervals(opt_intervals))
+                for row in _normalize_transcript_rows(research))):
             raise PlanDraftError(f"STRUCTURAL_MISSING_OMISSIONS: 方案 {oid} 必须写明取舍与省略区间 omitted_sections")
+        for omission in omitted:
+            if isinstance(omission, dict) and len(omission.get("range") or []) == 2:
+                left, right = map(p0.parse_rational, omission["range"])
+                # 人工说明可按原句标记，实际剪口可能向外对齐到整帧，但不能整段既留又删。
+                if any(s <= left < right <= e for s, e in _merge_intervals(opt_intervals)):
+                    raise PlanDraftError(f"STRUCTURAL_KEEP_DELETE_CONFLICT: {oid} 将已保留原声标为省略")
 
         intervals_by_opt.append(opt_intervals)
         parsed_options.append({
@@ -874,6 +1052,101 @@ def build_dual_structural_options(
     }
 
 
+def _geometry_digest(option: dict[str, Any]) -> str:
+    return p0.sha256_json({name: [
+        {k: row.get(k) for k in ("id", "in_sec", "out_sec", "protect")} for row in option.get(name) or []
+    ] for name in ("keeps", "deletes")})
+
+
+def _complement(rows, keeps, alternative, left, tail):
+    """用最终保留范围重算源时间补集。不能单独舍入 DELETE 的两个端点。"""
+    coverage = _merge_intervals([_span(k) for k in keeps])
+    omitted = []
+    for start, end in coverage + [(tail, tail)]:
+        if left < start:
+            skipped = [r for r in rows if r["start"] < start and left < r["end"]]
+            spoken = [r for r in skipped if _is_lexical(r["text"])]
+            reason = ("该区间没有带时间戳的讲话依据。" if not spoken
+                      else f"为保留完整{'转折与回应' if alternative else '问答与前因'}，略去此处 {len(spoken)} 条发言。"
+                           f"开头为「{_speech(spoken[0])[:90]}」。")
+            omitted.append({"range": [p0.format_rational(left), p0.format_rational(start)], "reason": reason})
+        left = end
+    return {"omitted_sections": omitted, "deletes": [
+        {"id": f"D{i}", "in_sec": o["range"][0], "out_sec": o["range"][1], "reason": o["reason"]}
+        for i, o in enumerate(omitted, 1)
+    ]}
+
+
+def _align_automatic_option(option, rows, words, source, frame):
+    """每个源边界仅分配一次。向外保留首尾；共边以同一个整帧连接，禁止越过已知词。"""
+    if not frame or frame < Fraction(1, 240):
+        raise PlanDraftError("DRAFT_FRAME_RATE_REQUIRED: 自动方案需登记原片的确切帧率。")
+    probe = source["probe"]
+    duration = p0.parse_rational(probe.get("video_duration") or probe["duration"])
+    # 只容纳视频时长元数据的十进制尾差。所有输出时间本身必须严格落在整数帧。
+    limit = math.floor(duration / frame + Fraction(1, 1000)) * frame
+    spans = [(p0.parse_rational(w["start"]), p0.parse_rational(w["end"])) for w in words]
+    keeps = option["keeps"]
+    owners = {}
+    for i, k in enumerate(keeps):
+        left, right = _span(k)
+        owners.setdefault(left, {})["in_sec"] = i
+        owners.setdefault(right, {})["out_sec"] = i
+    mapping, reviews = {}, []
+    for original, sides in sorted(owners.items()):
+        lo, hi = math.floor(original / frame) * frame, math.ceil(original / frame) * frame
+        shared = len(sides) == 2
+        continuous = shared and sides["out_sec"] + 1 == sides["in_sec"]
+        candidates = (sorted({lo, hi}, key=lambda t: (abs(t - original), t)) if shared
+                      else [lo if "in_sec" in sides else hi])
+        if shared and not continuous and lo != hi and not spans:
+            raise PlanDraftError(
+                f"DRAFT_UNSAFE_SPEECH_CUT: {option['option_id']} 原片 {float(original):.6f}s 的共边已重排，"
+                "缺少词表，无法确认移到整帧是否截掉发言。"
+            )
+        reasons = []
+        for aligned in candidates:
+            if not 0 <= aligned <= limit:
+                reasons.append(f"超出原片整帧范围 0–{float(limit):.6f}s")
+                continue
+            left, right = sorted((original, aligned))
+            # 禁止对齐把整词改派给另一段。共边连续时只允许完整归属到一侧。
+            crossing = next(((a, b) for a, b in spans if a < aligned < b or (
+                not continuous and a < right and b > left)), None)
+            if crossing:
+                reasons.append(f"与原词 {float(crossing[0]):.6f}–{float(crossing[1]):.6f}s 重叠")
+                continue
+            if shared and not continuous and original != aligned:
+                affected = [row for row in rows if row["start"] < right and left < row["end"] and _is_lexical(row["text"])]
+                if any(not _whole_row_words(
+                    row, aligned if aligned > original else row["start"],
+                    aligned if aligned < original else row["end"], words,
+                ) for row in affected):
+                    reasons.append(f"原片 {float(aligned):.6f}s 缩短的一侧缺少完整逐词证据")
+                    continue
+            mapping[original] = aligned
+            if aligned != original:
+                reviews.append({"transcript_sec": str(original), "source_sec": str(aligned),
+                                "frame": int(aligned / frame), "shared": shared,
+                                "status": "HUMAN_LISTENING_REQUIRED"})
+            break
+        if original not in mapping:
+            raise PlanDraftError(f"DRAFT_UNSAFE_SPEECH_CUT: {option['option_id']} 原片 {float(original):.6f}s "
+                                 f"无法安全对齐至 {1 / frame} fps。{'；'.join(reasons)}")
+    previous = None
+    for edge, aligned in sorted(mapping.items()):
+        if previous is not None and aligned < previous:
+            raise PlanDraftError(f"DRAFT_UNSAFE_SPEECH_CUT: 原片 {float(edge):.6f}s 整帧扩展会重复保留相邻原声。")
+        previous = aligned
+    for k in keeps:
+        start, end = _span(k)
+        if mapping[start] >= mapping[end]:
+            raise PlanDraftError(f"DRAFT_UNSAFE_SPEECH_CUT: {k['id']} 在 {float(start):.6f}s 不足一个安全帧。")
+        k["in_sec"], k["out_sec"] = map(p0.format_rational, (mapping[start], mapping[end]))
+    option.update(_complement(rows, keeps, option["option_id"] == "OPT_B_TENSION_REORDER", Fraction(0), limit))
+    return {"status": "ALIGNED", "fps_rational": str(1 / frame), "adjustments": reviews}
+
+
 def draft_plan_from_structural_options(
     job: Path,
     options_doc: dict[str, Any],
@@ -888,19 +1161,62 @@ def draft_plan_from_structural_options(
     opts = options_doc.get("options") or []
     if not isinstance(opts, list) or len(opts) != 2:
         raise PlanDraftError("STRUCTURAL_INVALID_DOC: 必须提供且仅提供两个方案")
+    research = _read_json(job / "research/run.json")
+    target = (extra_brief or {}).get("target_duration_sec", (options_doc.get("option_comparison") or {}).get("target_duration_sec"))
+    selected_option_id = selected_option_id or options_doc.get("selected_option_id")
+    source = _read_json(job / "source_manifest.json")
+    frame = _frame_period(source)
+    registered = _registered_words(job, source)
+    auto = options_doc.get("auto_structure") or {}
+    alignments, hashes = {}, {}
+    if auto.get("version") == 1:
+        opts = copy.deepcopy(opts)
+        rows = _normalize_transcript_rows(research)
+        words = _lexical_words(research, registered)
+        for i, opt in enumerate(opts):
+            oid = opt["option_id"]
+            if (auto.get("timeline_sha256") or {}).get(oid) != _geometry_digest(opt):
+                continue  # 用户手动修改过的时间线不再按自动方案重写。
+            candidate = copy.deepcopy(opt)
+            try:
+                alignments[oid] = _align_automatic_option(candidate, rows, words, source, frame)
+                opts[i] = candidate
+            except PlanDraftError as error:
+                alignments[oid] = {"status": "BLOCKED", "reason": str(error)}
+            hashes[oid] = _geometry_digest(opts[i])
     options_doc = build_dual_structural_options(
-        _read_json(job / "research/run.json"), opts[0], opts[1],
+        research, opts[0], opts[1],
         recommended_option_id=options_doc.get("recommended_option_id"),
         recommendation_reason=options_doc.get("recommendation_reason"),
     )
     opts = options_doc["options"]
+    _compare_options(research, options_doc, target, frame=frame, source_words=registered)
+    if hashes:
+        options_doc["auto_structure"] = {"version": 1, "timeline_sha256": hashes}
+        options_doc["frame_alignment"] = alignments
+        for oid, alignment in alignments.items():
+            if alignment["status"] == "BLOCKED":
+                audit = options_doc["coherence_audits"][oid]
+                audit["defects"].append({
+                    "code": alignment["reason"].split(":")[0], "severity": "FAIL", "at_keep_id": "PLAN",
+                    "detail": alignment["reason"], "restore_segment": None, "added_seconds": 0.0,
+                    "why_restore": "补齐帧率与原词证据，或改选完整语句的安全边界。",
+                })
+                audit["fail_count"] += 1
+                audit["defect_count"] += 1
+                audit["status"] = "FAIL"
+        if len(hashes) == 2:
+            _recommend_automatic(options_doc, _target(target) or min(210.0, _available_seconds(rows)))
     chosen_id = selected_option_id or options_doc.get("recommended_option_id")
     selected = next((o for o in opts if o.get("option_id") == chosen_id), None)
     if selected is None:
         raise PlanDraftError(f"STRUCTURAL_OPTION_NOT_FOUND: 未找到选定方案 {chosen_id!r}")
+    if (alignments.get(chosen_id) or {}).get("status") == "BLOCKED":
+        raise PlanDraftError(alignments[chosen_id]["reason"])
 
     brief = copy.deepcopy(extra_brief) if isinstance(extra_brief, dict) else {}
     brief["content_profile"] = "interview"
+    brief["target_duration_sec"] = target
     brief["story"] = copy.deepcopy(selected["story"])
     brief["keeps"] = [
         {**copy.deepcopy(k), "structural_option_id": chosen_id}
@@ -913,6 +1229,7 @@ def draft_plan_from_structural_options(
     plan["story"]["selected_option_id"] = chosen_id
     plan["story"]["recommendation_reason"] = options_doc.get("recommendation_reason")
     plan["structural_options"] = {
+        **options_doc,
         "selected_option_id": chosen_id,
         "recommended_option_id": options_doc.get("recommended_option_id"),
         "recommendation_reason": options_doc.get("recommendation_reason"),
@@ -935,4 +1252,1109 @@ def draft_plan_from_structural_options(
             for o in opts
         ],
     }
+    plan["draft_provenance"]["narrative_coherence"] = audit_plan_narrative(research, plan, frame=frame, job=job)
     return plan
+
+
+CAUSAL_REGEX = re.compile(
+    r"(?:因为|所以|因此|于是|导致|结果|为了|之所以|正因为|换句话说|\bbecause\b|\btherefore\b|\bas a result\b|\bso that\b|\bthat(?:'s| is) why\b)",
+    re.IGNORECASE,
+)
+TURNING_REGEX = re.compile(
+    r"(?:但是|可是|然而|其实|反而|结果发现|直到|推倒重来|转折|不过|没想到|\bbut\b|\bhowever\b|\bactually\b|\binstead\b|\byet\b|\buntil\b)",
+    re.IGNORECASE,
+)
+COUNTEREXAMPLE_REGEX = re.compile(
+    r"(?:并不是|并非|但不是|不代表|其实不是|从来没有|并不是说|反例|例外|相反|反而不会|绝对不是|\bnot that\b|\bnever\b|\bexcept\b|\bunlike\b|\bon the contrary\b|\bdoesn't mean\b|\bdoes not mean\b)",
+    re.IGNORECASE,
+)
+CONCLUSION_REGEX = re.compile(
+    r"(?:总结|归根结底|最终|本质上|所以说|核心是|说到底|对我来说|真正重要的|把时间还给|这就是为什么|\bin short\b|\bultimately\b|\bthe point is\b|\bin the end\b|\bwhat matters\b)",
+    re.IGNORECASE,
+)
+DANGLING_PRONOUN_START_REGEX = re.compile(
+    r"^\s*(?:这个|那个|这些|那些|它|它们|这件事|那件事|那次|这种|那种|这样|那样|这里|那里|他|她|他们|this\b|that\b|these\b|those\b|it\b|they\b|that moment\b)",
+    re.IGNORECASE,
+)
+ANSWER_CONTINUATION_START_REGEX = re.compile(
+    r"^\s*(?:对|是的|没错|不是|其实|因为|当然|我觉得|我认为|其实不是|yes\b|no\b|yeah\b|actually\b|because\b|well\b|right\b)",
+    re.IGNORECASE,
+)
+CAUSAL_RESULT_START_REGEX = re.compile(
+    r"^\s*(?:所以|因此|于是|结果|这就导致|正因如此|therefore\b|so\b|as a result\b|consequently\b|that's why\b)",
+    re.IGNORECASE,
+)
+TRAILING_INCOMPLETE_REGEX = re.compile(
+    r"(?:[?？,，:：、…—]|\.{2,}|然后|接着|比如|例如|比如说|但是|因为|所以|只有|除非|"
+    r"\b(?:for example|and then|and|the|a|of|in|to|until|unless|but|because|when|that|if|or))\s*$",
+    re.IGNORECASE,
+)
+_QUALIFIER = re.compile(
+    r"(?:不一定|不意味着|不能说|不能把|不认为|不总是|并不|并非|不代表|只有|除非|前提|条件是|但不|不等于|"
+    r"\b(?:unless|only if|only when|provided that|except|not necessarily|not always|not all|no guarantee|but not|does not|doesn't|never)\b)",
+    re.I,
+)
+_SENTENCE_END = re.compile(r"""[.!?。！？]["”’')）】]*\s*$""")
+_ROLE_SUFFIX = r"(?:[_ -]?(?:\d+|[a-z甲乙丙丁]))?"
+_HOST = re.compile(r"(?:interviewer|host|reporter|主持人?|记者|采访者|提问者)" + _ROLE_SUFFIX, re.I)
+_GUEST = re.compile(r"(?:guest|interviewee|嘉宾|受访者|受访人|被采访者|被采访人)" + _ROLE_SUFFIX, re.I)
+
+
+def is_transcript_role(label: str) -> bool:
+    return bool(_HOST.fullmatch(label) or _GUEST.fullmatch(label)
+                or re.fullmatch(r"(?:speaker|spk|说话人)[_ -]?(?:\d+|[a-z甲乙丙丁])", label, re.I))
+
+
+def _speaker(row: dict[str, Any]) -> str:
+    raw = row["raw"]
+    label = str(raw.get("speaker") or raw.get("speaker_id") or "").strip()
+    return ("UNKNOWN_SPEAKER" if re.fullmatch(r"(?:unknown(?:[_ ]speaker)?|speaker[_ ]unknown|未知(?:说话人)?|n/a|\?)?", label, re.I)
+            else label)
+
+
+def _speech(row: dict[str, Any]) -> str:
+    return row["text"].lstrip("> \t")
+
+
+def _is_question(text: str) -> bool:
+    return bool(re.search(r"[?？]|\bwhy not\b|^\s*(?:为什么|为何|怎么会|能否|是否)", text, re.I))
+
+
+def _needs_reply(text: str) -> bool:
+    """A transcriber can put a full stop after a suspended prompt or a quote lead-in."""
+    return bool(re.search(
+        r"(?:[,，]\s*(?:like|such as|for example|and then|比如|譬如|也就是|也就是说)"
+        r"|\b(?:here(?:'s| is) (?:what|how) (?:he|she|they|i) (?:said|answered|responded|replied)"
+        r"|(?:put|puts|said) it (?:this|that) way|reveals? (?:even )?more)"
+        r"|(?:这样|这么)(?:说|回答|解释)(?:的)?|(?:回答|原话|例子|原因)(?:就)?是)"
+        r"\s*[:：。.！!…—]*\s*$", text, re.I))
+
+
+def _contextual_lead(text: str) -> bool:
+    return bool(DANGLING_PRONOUN_START_REGEX.search(text) or CAUSAL_RESULT_START_REGEX.search(text)
+                or ANSWER_CONTINUATION_START_REGEX.search(text)
+                or re.match(r"^(?:(?:is|was|did|does|do|how|why|what|can|could)\s+(?:it|this|that|they)\b"
+                            r"|(?:he|she|her|his|which|and|indeed|also)\b|那你|这个|所以|当时的)", text, re.I))
+
+
+def _qualifies(text: str) -> bool:
+    return bool(COUNTEREXAMPLE_REGEX.search(text) or _QUALIFIER.search(text))
+
+
+def _turn_break(prev: dict[str, Any], row: dict[str, Any]) -> bool:
+    return (row["text"].startswith(">>") or _speaker(prev) != _speaker(row)
+            or row["start"] - prev["end"] > 2)
+
+
+def _joins_sentence(prev: dict[str, Any], row: dict[str, Any]) -> bool:
+    if _turn_break(prev, row) or not _is_lexical(prev["text"]) or not _is_lexical(row["text"]):
+        return False
+    return not _SENTENCE_END.search(prev["text"]) and bool(
+        TRAILING_INCOMPLETE_REGEX.search(prev["text"]) or re.match(r"^[a-z]", _speech(row))
+    )
+
+
+def _sentence_bounds(rows: list[dict[str, Any]], idx: int) -> tuple[int, int]:
+    first = last = idx
+    while first and _joins_sentence(rows[first-1], rows[first]):
+        first -= 1
+    while last + 1 < len(rows) and _joins_sentence(rows[last], rows[last+1]):
+        last += 1
+    return first, last
+
+
+def _text_token_set(text: str) -> set[str]:
+    clean = re.sub(r"[^\w\u4e00-\u9fff]+", " ", (text or "").lower()).strip()
+    tokens: set[str] = set()
+    for part in clean.split():
+        if re.search(r"[\u4e00-\u9fff]", part):
+            if len(part) <= 2:
+                tokens.add(part)
+            else:
+                for i in range(len(part) - 1):
+                    tokens.add(part[i:i + 2])
+        elif len(part) >= 2:
+            tokens.add(part)
+    return tokens
+
+
+def _infer_row_attribution(row: dict[str, Any], primary_guest: str | None) -> str:
+    raw = row.get("raw") or {}
+    explicit = str(raw.get("attribution") or "").strip()
+    if explicit in VALID_ATTRIBUTIONS:
+        return explicit
+    speaker = _speaker(row)
+    role = str(raw.get("speaker_role") or raw.get("role") or speaker)
+    if _HOST.fullmatch(role.strip()):
+        return "interviewer_question" if _is_question(_speech(row)) else "interviewer_commentary"
+    if _GUEST.fullmatch(role.strip()) or (primary_guest and speaker == primary_guest):
+        return "interviewee_quote"
+    return "unknown_speaker"
+
+
+def build_deep_narrative_graph(research: dict[str, Any]) -> dict[str, Any]:
+    """构建长访谈深层内容图谱：说话人占比、问答对、因果链、转折点、反例/否定限定、结论句与证据边界（R16）。
+
+    不改动 analyze_interview_narrative() 的历史契约，零硬编码、零猜测未知说话人姓名。
+    """
+    base = analyze_interview_narrative(research)
+    rows = _normalize_transcript_rows(research)
+
+    speaker_stats: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not _is_lexical(row["text"]):
+            continue
+        spk = _speaker(row)
+        dur = float(row["end"] - row["start"])
+        entry = speaker_stats.setdefault(spk, {"speaker": spk, "segment_count": 0, "duration_sec": 0.0, "question_count": 0})
+        entry["segment_count"] += 1
+        entry["duration_sec"] = round(entry["duration_sec"] + max(0.0, dur), 3)
+        if ("?" in row["text"]) or ("？" in row["text"]):
+            entry["question_count"] += 1
+
+    total_speech_sec = sum(s["duration_sec"] for s in speaker_stats.values()) or 1.0
+    for s in speaker_stats.values():
+        s["share"] = round(s["duration_sec"] / total_speech_sec, 4)
+
+    # 发言最久不等于受访者。只在明确标出的受访者中比较发言时长。
+    named_guests = {_speaker(r) for r in rows if _infer_row_attribution(r, None) == "interviewee_quote"}
+    non_host_speakers = [
+        s for spk, s in speaker_stats.items()
+        if spk != "UNKNOWN_SPEAKER" and spk in named_guests
+    ]
+    primary_guest = max(non_host_speakers, key=lambda x: x["duration_sec"])["speaker"] if non_host_speakers else None
+
+    qa_pairs: list[dict[str, Any]] = []
+    causal_chains: list[dict[str, Any]] = []
+    turning_points: list[dict[str, Any]] = []
+    counterexamples: list[dict[str, Any]] = []
+    conclusions: list[dict[str, Any]] = []
+
+    for idx, row in enumerate(rows):
+        if not _is_lexical(row["text"]):
+            continue
+        txt = _speech(row)
+        s0, s1 = round(float(row["start"]), 3), round(float(row["end"]), 3)
+        spk = _speaker(row)
+        attr = _infer_row_attribution(row, primary_guest)
+        is_q = _is_question(txt)
+
+        if is_q and idx + 1 < len(rows):
+            q_start, q_end = _sentence_bounds(rows, idx)
+            while (q_end + 1 < len(rows) and not _SENTENCE_END.search(rows[q_end]["text"])
+                   and _is_lexical(rows[q_end + 1]["text"]) and not _turn_break(rows[q_end], rows[q_end + 1])):
+                q_end += 1
+            answer_idx = q_end + 1
+            if answer_idx < len(rows):
+                nxt = rows[answer_idx]
+            else:
+                nxt = None
+        else:
+            nxt = None
+        if (nxt and _is_lexical(nxt["text"]) and not _is_question(_speech(nxt))
+                and not re.match(r"^(?:hello|hi|welcome)\b|^(?:你好|欢迎)", _speech(nxt), re.I)):
+            nxt_spk = _speaker(nxt)
+            gap = float(nxt["start"] - rows[q_end]["end"])
+            if gap <= 8.0 and (nxt_spk != spk or spk == "UNKNOWN_SPEAKER" or ANSWER_CONTINUATION_START_REGEX.search(_speech(nxt))):
+                _, answer_end = _sentence_bounds(rows, answer_idx)
+                qa_pairs.append({
+                    "question_index": q_start,
+                    "answer_index": answer_idx,
+                    "question": {"start": float(rows[q_start]["start"]), "end": float(rows[q_end]["end"]),
+                                 "speaker": spk, "attribution": attr,
+                                 "text": " ".join(_speech(r) for r in rows[q_start:q_end+1])},
+                    "answer": {
+                        "start": round(float(nxt["start"]), 3),
+                        "end": round(float(rows[answer_end]["end"]), 3),
+                        "speaker": nxt_spk,
+                        "attribution": _infer_row_attribution(nxt, primary_guest),
+                        "text": " ".join(_speech(r) for r in rows[answer_idx:answer_end+1]),
+                    },
+                })
+
+        m_cause = CAUSAL_REGEX.search(txt)
+        if m_cause:
+            causal_chains.append({
+                "index": idx, "start": s0, "end": s1, "speaker": spk, "attribution": attr,
+                "marker": m_cause.group(0), "text": txt[:240],
+                "is_result_lead": bool(CAUSAL_RESULT_START_REGEX.search(txt)),
+            })
+
+        m_turn = TURNING_REGEX.search(txt) or PIVOT_REGEX.search(txt)
+        if m_turn:
+            turning_points.append({
+                "index": idx, "start": s0, "end": s1, "speaker": spk, "attribution": attr,
+                "marker": m_turn.group(0), "text": txt[:240],
+            })
+
+        m_counter = COUNTEREXAMPLE_REGEX.search(txt) or _QUALIFIER.search(txt)
+        if m_counter:
+            counterexamples.append({
+                "index": idx, "start": s0, "end": s1, "speaker": spk, "attribution": attr,
+                "marker": m_counter.group(0), "text": txt[:240],
+            })
+
+        m_conc = CONCLUSION_REGEX.search(txt)
+        if m_conc:
+            conclusions.append({
+                "index": idx, "start": s0, "end": s1, "speaker": spk, "attribution": attr,
+                "marker": m_conc.group(0), "text": txt[:240],
+            })
+
+    return {
+        "schema_version": 1,
+        "transcript_only": True,
+        "audio_heard": False,
+        "primary_guest_speaker": primary_guest,
+        "transcript_row_count": len(rows),
+        "non_speech_row_count": sum(not _is_lexical(r["text"]) for r in rows),
+        "speakers": sorted(speaker_stats.values(), key=lambda x: -x["duration_sec"]),
+        "qa_pairs": qa_pairs,
+        "causal_chains": causal_chains,
+        "turning_points": turning_points,
+        "counterexamples": counterexamples,
+        "conclusions": conclusions,
+        "provenance_boundary": {
+            "distinguishes": sorted(VALID_ATTRIBUTIONS),
+            "unknown_speakers_never_guessed": True,
+            "uncertain_facts": base["uncertain_facts"],
+        },
+    }
+
+
+def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], *,
+                              frame: Fraction = Fraction(0), source_words: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """检查单个结构方案的 7 类内容剪辑连贯性缺陷，并给出精确补回片段与新增时长（R16）。
+
+    检查范围：
+    1. ORPHAN_ANSWER_QUESTION_CUT（删掉前置提问导致回答突兀）
+    2. DANGLING_PRONOUN_CONTEXT（保留段以强指代词开头但删掉前文铺垫）
+    3. NEGATION_OR_QUALIFIER_LOST（删掉紧跟其后的反例/否定限定导致断章取义）
+    4. CAUSAL_INVERSION（因果倒置且未在 cut_why 中显式声明倒叙意图）
+    5. REDUNDANT_ARGUMENT（两个保留段论点高度重复）
+    6. MISSING_SETUP（开场缺少背景/立题铺垫且未声明强冲突倒叙开篇）
+    7. DANGLING_ENDING（结尾悬空在提问或未完过渡句而省略了后方结论）
+    """
+    rows = _normalize_transcript_rows(research)
+    graph = build_deep_narrative_graph(research) if rows else {"qa_pairs": [], "conclusions": []}
+    keeps = list(option.get("keeps") or [])
+    keep_intervals: list[tuple[str, Fraction, Fraction, dict[str, Any]]] = []
+    invalid = []
+    for idx, k in enumerate(keeps, 1):
+        kid = str(k.get("id") or f"K{idx}") if isinstance(k, dict) else f"K{idx}"
+        try:
+            ks, ke = _span(k)
+            if not 0 <= ks < ke:
+                raise ValueError("range")
+        except (KeyError, ValueError, TypeError, ZeroDivisionError):
+            invalid.append(kid)
+            continue
+        continuous = bool(keep_intervals and keep_intervals[-1][2] == ks)
+        if continuous and "program_in_sec" in k:
+            last = keep_intervals[-1]
+            continuous = ("program_in_sec" in last[3] and last[3].get("source") == k.get("source")
+                          and p0.parse_rational(last[3]["program_in_sec"]) + last[2] - last[1]
+                          == p0.parse_rational(k["program_in_sec"]))
+        if continuous:
+            # 同一语句在连续的源区间、节目区间内跨段，审计应当与剪口检查一致。
+            prev_id, prev_start, _, prev = keep_intervals[-1]
+            keep_intervals[-1] = (prev_id, prev_start, ke, prev)
+        else:
+            keep_intervals.append((kid, ks, ke, k))
+
+    coverage = _merge_intervals([(s, e) for _, s, e, _ in keep_intervals])
+
+    def is_covered(t0: Fraction, t1: Fraction) -> bool:
+        return any(ks <= t0 < t1 <= ke for _, ks, ke, _ in keep_intervals)
+
+    def rows_in(t0: Fraction, t1: Fraction) -> list[tuple[int, dict[str, Any]]]:
+        result = []
+        for i, r in enumerate(rows):
+            if r["end"] <= t0 or r["start"] >= t1 or not _is_lexical(r["text"]):
+                continue
+            # 仅排除向外整帧对齐带入的相邻句边缘。后续仍会核对限定是否被整句保留。
+            if frame and (r["start"] < t0 and t0 % frame == 0 and r["end"] - t0 < frame
+                          or r["end"] > t1 and t1 % frame == 0 and t1 - r["start"] < frame):
+                continue
+            result.append((i, r))
+        return result
+
+    def whole_sentence(r: dict[str, Any]) -> dict[str, Any]:
+        first, last = _sentence_bounds(rows, rows.index(r))
+        return {"start": rows[first]["start"], "end": rows[last]["end"],
+                "text": " ".join(_speech(x) for x in rows[first:last+1])}
+
+    def make_restore(r: dict[str, Any]) -> dict[str, Any]:
+        s0, s1 = round(float(r["start"]), 3), round(float(r["end"]), 3)
+        return {"start": s0, "end": s1, "text_excerpt": r["text"][:180]}
+
+    defects: list[dict[str, Any]] = []
+    relisten_ranges: list[dict[str, Any]] = []
+
+    def add_defect(
+        code: str,
+        severity: str,
+        at_keep_id: str,
+        detail: str,
+        restore_row: dict[str, Any] | None,
+        why_restore: str,
+    ) -> None:
+        if restore_row:
+            restore_row = whole_sentence(restore_row)
+        restore_seg = make_restore(restore_row) if restore_row is not None else None
+        added_sec = 0.0
+        if restore_row:
+            lo, hi = restore_row["start"], restore_row["end"]
+            added_sec = round(float((hi - lo) - _interval_overlap_sec([(lo, hi)], coverage)), 3)
+        defects.append({
+            "code": code,
+            "severity": severity,
+            "at_keep_id": at_keep_id,
+            "detail": detail,
+            "restore_segment": restore_seg,
+            "why_restore": why_restore,
+            "added_seconds": added_sec,
+        })
+        if restore_seg:
+            relisten_ranges.append({
+                "source_range_sec": [restore_seg["start"], restore_seg["end"]],
+                "reason": f"{code}: {why_restore}",
+            })
+
+    qa_by_answer_idx = {p["answer_index"]: p for p in graph["qa_pairs"]}
+    qa_by_question_idx = {p["question_index"]: p for p in graph["qa_pairs"]}
+    keep_texts: list[tuple[str, Fraction, Fraction, str, set[str]]] = []
+    if not keeps:
+        invalid.append("NO_KEEP")
+    for kid in invalid:
+        add_defect("MISSING_TIMED_EVIDENCE", "FAIL", kid, "没有有效的原片保留时段。", None, "补充有效的原片起止时间。")
+    if option.get("deletes"):
+        for deletion in option["deletes"]:
+            if _interval_overlap_sec([_span(deletion)], coverage):
+                add_defect("KEEP_DELETE_CONFLICT", "FAIL", str(deletion.get("id", "DELETE")),
+                           "同一原声同时被保留和删除。", None, "核实取舍并消除重叠。")
+    unknown = False
+    words = _lexical_words(research, source_words)
+    word_spans = [(p0.parse_rational(w["start"]), p0.parse_rational(w["end"])) for w in words]
+
+    def row_kept(row, ks, ke):
+        if ks <= row["start"] and row["end"] <= ke:
+            return True
+        shared_edge = (
+            row["start"] < ks < row["end"] <= ke and ks - row["start"] < frame
+            and ks % frame == 0 and any(e == ks for _, _, e, _ in keep_intervals)
+        ) or (
+            ks <= row["start"] < ke < row["end"] and row["end"] - ke < frame
+            and ke % frame == 0 and any(s == ke for _, s, _, _ in keep_intervals)
+        )
+        return shared_edge and _whole_row_words(row, ks, ke, words)
+
+    if option.get("enforce_word_ownership") and not invalid:
+        for left, right in zip(keeps, keeps[1:]):
+            edge = _span(left)[1]
+            if edge == _span(right)[0] and any(a < edge < b for a, b in word_spans):
+                add_defect("PARTIAL_WORD", "FAIL", str(right.get("id") or "KEEP"),
+                           f"原片 {float(edge):.6f}s 的连续共边切入完整词。", None, "改用两侧都能完整归属原词的帧。")
+
+    for pos, (kid, ks, ke, kobj) in enumerate(keep_intervals):
+        matched = rows_in(ks, ke)
+        if not matched:
+            add_defect("MISSING_TIMED_EVIDENCE", "FAIL", kid, "此时段没有可核对的讲话。", None, "重新选择带时间戳的完整原话。")
+            continue
+        for ws, we in word_spans:
+            if any(ws < edge < we for edge in (ks, ke)):
+                add_defect("PARTIAL_WORD", "FAIL", kid, f"剪口位于原片 {float(ws):g}–{float(we):g} 秒的词内。",
+                           None, "改用完整词及完整句子的边界。")
+                relisten_ranges.append({"source_range_sec": [float(ws), float(we)], "reason": "剪口位于词内。"})
+                break
+        for idx, row in matched:
+            if row["start"] < ks or row["end"] > ke:
+                # 重排后两侧仍共用同一源帧。仅在缩短的一侧逐词、逐字复核通过时保留复听提醒。
+                if row_kept(row, ks, ke):
+                    relisten_ranges.append({"source_range_sec": [float(row["start"]), float(row["end"])],
+                                            "reason": "重排共边已按整帧对齐，原词完整。请复听句首句尾与停顿。"})
+                    continue
+                code = "NEGATION_OR_QUALIFIER_LOST" if _qualifies(_speech(row)) else "PARTIAL_TRANSCRIPT_ROW"
+                add_defect(code, "FAIL", kid, "剪口仅保留了原句的一部分。", row, "补齐整句，核对限定、否定与指代。")
+        uncertain = next((r for _, r in matched if _infer_row_attribution(r, graph["primary_guest_speaker"]) == "unknown_speaker"), None)
+        if uncertain and not unknown:
+            relisten_ranges.append({"source_range_sec": [float(uncertain["start"]), float(uncertain["end"])],
+                                    "reason": "从这里开始核对未知说话人的身份与问答关系。"})
+            unknown = True
+        first_idx, first_row = matched[0]
+        last_idx, last_row = matched[-1]
+        if _needs_reply(_speech(last_row)):
+            # A response elsewhere in the programme does not close this particular prompt.
+            next_keeps = keep_intervals[pos+1:pos+2]
+            first_after = rows_in(next_keeps[0][1], next_keeps[0][2]) if next_keeps else []
+            reply = next((i for i in range(last_idx + 1, len(rows)) if _is_lexical(rows[i]["text"])), None)
+            if not first_after or first_after[0][0] != reply:
+                add_defect("UNFINISHED_PROMPT", "WARN", kid, "接话或引语刚开始就跳转，可能听不到回应。",
+                           rows[reply] if reply is not None else None, "复听停顿，补回紧接其后的话轮或提前结束本段。")
+        if first_idx and _joins_sentence(rows[first_idx - 1], first_row):
+            add_defect("PARTIAL_SENTENCE", "FAIL", kid, "从跨转录段的半句话起切。", rows[first_idx - 1], "补回前半句。")
+        if last_idx + 1 < len(rows) and _joins_sentence(last_row, rows[last_idx + 1]):
+            add_defect("PARTIAL_SENTENCE", "FAIL", kid, "截掉了跨转录段的后半句。", rows[last_idx + 1], "补回后半句。")
+        for idx, r in matched:
+            if idx in qa_by_question_idx:
+                ans = rows[qa_by_question_idx[idx]["answer_index"]]
+                if not any(row_kept(ans, s, e) for _, s, e, _ in keep_intervals[pos:]):
+                    add_defect("QUESTION_WITHOUT_ANSWER", "WARN", kid, "提问后缺少对应的回答。", ans, "将原回答接在提问之后。")
+        if pos:
+            boundary = keep_intervals[pos - 1][2]
+            relisten_ranges.append({"source_range_sec": [float(first_row["start"]), float(first_row["end"])],
+                                    "previous_source_out_sec": float(boundary), "reason": "复听跳剪两侧的语气、停顿和问答关系。"})
+        joined_text = " ".join(r["text"] for _, r in matched)
+        keep_texts.append((kid, ks, ke, joined_text, _text_token_set(joined_text)))
+
+        # 1. ORPHAN_ANSWER_QUESTION_CUT
+        qa = qa_by_answer_idx.get(first_idx)
+        if qa is not None:
+            q_row = rows[qa["question_index"]]
+            if not any(row_kept(q_row, s, e) for _, s, e, _ in keep_intervals[:pos+1]):
+                add_defect(
+                    "ORPHAN_ANSWER_QUESTION_CUT",
+                    "WARN",
+                    kid,
+                    f"保留段 {kid} 从回答「{first_row['text'][:32]}」起切，但前置提问「{q_row['text'][:32]}」被省略。",
+                    q_row,
+                    "补回紧邻前置提问可恢复问答语境，消除观众不知在回应什么问题的突兀感。",
+                )
+        elif first_idx > 0 and ANSWER_CONTINUATION_START_REGEX.search(_speech(first_row)):
+            prev_row = rows[first_idx - 1]
+            if (("?" in prev_row["text"]) or ("？" in prev_row["text"])) and not is_covered(prev_row["start"], prev_row["end"]):
+                add_defect(
+                    "ORPHAN_ANSWER_QUESTION_CUT",
+                    "WARN",
+                    kid,
+                    f"保留段 {kid} 以承接回答词起头，但前句提问被剪掉。",
+                    prev_row,
+                    "补回前句提问确保回答有明确指向。",
+                )
+
+        # 2. DANGLING_PRONOUN_CONTEXT
+        if first_idx > 0 and DANGLING_PRONOUN_START_REGEX.search(_speech(first_row)):
+            prev_row = rows[first_idx - 1]
+            if (_is_lexical(prev_row["text"]) and float(first_row["start"] - prev_row["end"]) <= 6.0
+                    and not any(row_kept(prev_row, s, e) for _, s, e, _ in keep_intervals[:pos+1])):
+                add_defect(
+                    "DANGLING_PRONOUN_CONTEXT",
+                    "WARN",
+                    kid,
+                    f"保留段 {kid} 以指代词开头（「{first_row['text'][:28]}」），但前文被指代对象已省略。",
+                    prev_row,
+                    "补回前句铺垫以明确代词所指对象，避免信息断层。",
+                )
+
+        # 3. NEGATION_OR_QUALIFIER_LOST
+        for nxt_idx in range(last_idx + 1, min(len(rows), last_idx + 3)):
+            nxt_row = rows[nxt_idx]
+            if float(nxt_row["start"] - last_row["end"]) > 8.0 or not _is_lexical(nxt_row["text"]):
+                break
+            if _is_question(_speech(nxt_row)):
+                break
+            if nxt_idx > last_idx + 1 and _SENTENCE_END.search(rows[nxt_idx - 1]["text"]):
+                break
+            if _qualifies(nxt_row["text"]) and not any(
+                    row_kept(nxt_row, s, e) for _, s, e, _ in keep_intervals[pos:]):
+                add_defect(
+                    "NEGATION_OR_QUALIFIER_LOST",
+                    "FAIL",
+                    kid,
+                    f"保留段 {kid} 结束后紧跟限定/反例句「{nxt_row['text'][:36]}」被剪掉，存在断章取义风险。",
+                    nxt_row,
+                    "保留原话后的限定条件或反例，防止改变受访者原本立场。",
+                )
+                break
+
+        # 4. CAUSAL_INVERSION（结果句被剪到其前因段之前，且未声明倒叙意图）
+        cut_why_text = str(kobj.get("cut_why") or "") + " " + str(kobj.get("purpose") or "")
+        declared_flashback = any(w in cut_why_text.lower() for w in ("倒叙", "悬念", "先抛出", "前置冲突", "flashback", "hook"))
+        if CAUSAL_RESULT_START_REGEX.search(_speech(first_row)) and not declared_flashback:
+            # 若后面的某个 KEEP 实际上来自本段之前的原片区间，说明发生因果倒置
+            later_earlier_sources = [ok for ok in keep_intervals[pos + 1:] if ok[2] <= ks]
+            if later_earlier_sources and first_idx > 0:
+                cause_row = rows[first_idx - 1]
+                add_defect(
+                    "CAUSAL_INVERSION",
+                    "WARN",
+                    kid,
+                    f"保留段 {kid} 以结果连接词起头（「{first_row['text'][:28]}」），但其前因段被排在后面且未声明倒叙悬念。",
+                    cause_row,
+                    "将前因段提前或补回过渡句，避免因果顺序混乱。",
+                )
+
+    # 5. REDUNDANT_ARGUMENT
+    for i in range(len(keep_texts)):
+        for j in range(i + 1, len(keep_texts)):
+            kid_a, s_a, e_a, txt_a, tok_a = keep_texts[i]
+            kid_b, s_b, e_b, txt_b, tok_b = keep_texts[j]
+            if not tok_a or not tok_b:
+                continue
+            inter = len(tok_a & tok_b)
+            union = len(tok_a | tok_b)
+            sim = inter / union if union else 0.0
+            if sim >= 0.65 and (e_a <= s_b or e_b <= s_a):
+                add_defect(
+                    "REDUNDANT_ARGUMENT",
+                    "WARN",
+                    kid_b,
+                    f"保留段 {kid_b} 与 {kid_a} 文本语义重合度达 {sim:.0%}，疑似重复论证。",
+                    None,
+                    f"建议保留表达更有张力的一段（{kid_a} 或 {kid_b}），删去重复表述以收紧节奏。",
+                )
+
+    # 6. MISSING_SETUP
+    if keep_intervals:
+        first_kid, first_ks, first_ke, first_kobj = keep_intervals[0]
+        first_matched = rows_in(first_ks, first_ke)
+        opening_hook = str(option.get("opening_hook") or "") + " " + str(first_kobj.get("purpose") or "")
+        explicit_cold_open = any(w in opening_hook.lower() for w in ("倒叙", "冲突开篇", "反差", "冷开场", "cold open", "hook", "tension"))
+        if first_matched and first_matched[0][0] > 0 and not explicit_cold_open:
+            head_row = next(r for r in rows if _is_lexical(r["text"]))
+            if (float(first_ks - head_row["start"]) >= 4.0
+                    and not is_covered(head_row["start"], head_row["end"])
+                    and (("?" in head_row["text"]) or ("？" in head_row["text"]) or len(rows) >= 4)):
+                add_defect(
+                    "MISSING_SETUP",
+                    "INFO",
+                    first_kid,
+                    f"开场首段 {first_kid} 直接切入 {float(first_ks):.1f}s，略去了片头背景/立题句「{head_row['text'][:32]}」。",
+                    head_row,
+                    "若不采用强冲突冷开场，补回片头立题句可降低观众前 5 秒理解门槛。",
+                )
+
+    # 7. DANGLING_ENDING
+    if keep_intervals:
+        last_kid, last_ks, last_ke, _ = keep_intervals[-1]
+        last_matched = rows_in(last_ks, last_ke)
+        if last_matched:
+            last_idx, last_row = last_matched[-1]
+            if any(r["start"] >= last_row["end"] and r["end"] <= last_ke
+                                                   and not _is_lexical(r["text"]) for r in rows):
+                add_defect("NON_SPEECH_ENDING", "FAIL", last_kid, "尾段停在无声或音乐标记。", None, "改在最后一个有依据的完整句末收束。")
+            if TRAILING_INCOMPLETE_REGEX.search(last_row["text"]):
+                later_concs = [c for c in graph["conclusions"] if c["index"] > last_idx and not is_covered(rows[c["index"]]["start"], rows[c["index"]]["end"])]
+                restore_target = rows[later_concs[0]["index"]] if later_concs else (rows[last_idx + 1] if last_idx + 1 < len(rows) else None)
+                add_defect(
+                    "DANGLING_ENDING",
+                    "WARN",
+                    last_kid,
+                    f"尾段 {last_kid} 停在未收束语句「{last_row['text'][-28:]}」，结尾悬空。",
+                    restore_target,
+                    "补回后续结论或回答收束句，让全片有明确落点。",
+                )
+
+    if unknown:
+        add_defect("UNKNOWN_SPEAKER", "WARN", "PLAN", "保留原声中有未标明角色的发言。", None, "对照原声核对说话人，禁止直接归为受访者。")
+    fail_cnt = sum(1 for d in defects if d["severity"] == "FAIL")
+    warn_cnt = sum(1 for d in defects if d["severity"] == "WARN")
+    return {
+        "schema_version": 1,
+        "option_id": option.get("option_id"),
+        "status": "FAIL" if fail_cnt else ("WARN" if warn_cnt else "PASS"),
+        "defect_count": len(defects),
+        "fail_count": fail_cnt,
+        "warn_count": warn_cnt,
+        "defects": defects,
+        "relisten_ranges": relisten_ranges,
+        "transcript_only_note": "连贯性审计基于完整文本转录与逻辑关系，不能替代人工连续听审语气与停顿。",
+        "timed_words_checked": len(words), "word_evidence_sha256": p0.sha256_json(words) if words else None,
+    }
+
+
+def _target(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        seconds = float(p0.parse_rational(value))
+        if seconds > 0 and math.isfinite(seconds):
+            return seconds
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        pass
+    raise PlanDraftError("NARRATIVE_INVALID_TARGET: 目标时长必须是正数")
+
+
+def _duration_fit(program: float, target: float | None, available: float, speech: float) -> dict[str, Any]:
+    # 容差随目标等比变化，210 秒对应 180–240 秒。标注不足，不用重复话轮或空白凑时长。
+    tolerance = target / 7 if target else None
+    def classify(value):
+        if target is None:
+            return "UNSPECIFIED"
+        if value < target - tolerance:
+            return "UNDER_TARGET"
+        return "OVER_TARGET" if value > target + tolerance else "ON_TARGET"
+
+    program_status, speech_status = classify(program), classify(speech)
+    if target and available < target - tolerance:
+        speech_status = "INSUFFICIENT_MATERIAL"
+    status = program_status if speech_status == "ON_TARGET" else speech_status
+    program_deficit = round(max(0.0, target - program), 3) if target else None
+    speech_deficit = round(max(0.0, target - min(available, speech)), 3) if target else None
+    return {
+        "status": status, "target_sec": target, "actual_sec": round(program, 3),
+        "program_sec": round(program, 3), "program_status": program_status, "program_shortfall_sec": program_deficit,
+        "speech_sec": round(speech, 3), "speech_status": speech_status, "speech_shortfall_sec": speech_deficit,
+        "available_speech_sec": round(available, 3),
+        "target_range_sec": [round(target - tolerance, 3), round(target + tolerance, 3)] if target else None,
+        "shortfall_sec": speech_deficit if speech_status in {"INSUFFICIENT_MATERIAL", "UNDER_TARGET"} else program_deficit,
+    }
+
+
+def _speech_metrics(rows: list[dict[str, Any]], option: dict[str, Any]) -> dict[str, Any]:
+    """按保留区间与转录的交集计秒。多说话人重叠只计一次，不按整段的主要角色推算。"""
+    total = speech = unknown = guest = Fraction(0)
+    for k in option["keeps"]:
+        ks, ke = _span(k)
+        total += ke - ks
+        spans = [(max(ks, r["start"]), min(ke, r["end"]), _infer_row_attribution(r, None))
+                 for r in rows if ks < r["end"] and r["start"] < ke and _is_lexical(r["text"])]
+        events = sorted([(s, 1, role) for s, _, role in spans] + [(e, -1, role) for _, e, role in spans])
+        active = Counter()
+        prev = ks
+        for t, delta, role in events:
+            if active:
+                speech += t - prev
+                if len(active) != 1 or "unknown_speaker" in active or "mixed_dialogue" in active:
+                    unknown += t - prev
+                elif "interviewee_quote" in active:
+                    guest += t - prev
+            active[role] += delta
+            if not active[role]:
+                del active[role]
+            prev = t
+    return {
+        "original_audio_ratio": round(float(speech / total), 4) if total else None,
+        "unknown_speaker_ratio": round(float(unknown / speech), 4) if speech else None,
+        "interviewee_voice_ratio": round(float(guest / total), 4) if total and speech and not unknown else None,
+        "attributed_guest_sec": round(float(guest), 3), "unknown_speaker_sec": round(float(unknown), 3),
+        "speech_sec": round(float(speech), 3),
+    }
+
+
+def _report_fit(audit: dict[str, Any], fit: dict[str, Any]) -> None:
+    audit["duration_fit"] = fit
+    if fit["status"] in {"ON_TARGET", "UNSPECIFIED"}:
+        return
+    audit["defects"].append({
+        "code": fit["status"], "severity": "WARN", "at_keep_id": "PLAN",
+        "detail": (f"目标 {fit['target_sec']:g} 秒，节目 {fit['program_sec']:g} 秒，"
+                   f"保留讲话 {fit['speech_sec']:g} 秒，原片可用讲话 {fit['available_speech_sec']:g} 秒。"),
+        "restore_segment": None, "added_seconds": 0.0,
+        "why_restore": ("应优先整段删去次要支线或调整目标时长。" if fit["status"] == "OVER_TARGET"
+                        else "需补充可核对的原话或调整目标时长，不能以重复、音乐或静音补齐。"),
+    })
+    audit["defect_count"] += 1
+    audit["warn_count"] += 1
+    if not audit["fail_count"]:
+        audit["status"] = "WARN"
+
+
+def audit_plan_narrative(research: dict[str, Any], plan: dict[str, Any], *,
+                         frame: Fraction = Fraction(0), job: Path | None = None,
+                         source_words: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """只读检查修订后的实际节目顺序，忽略原选版中可能已经失效的诊断和剪口。"""
+    story = plan.get("story") or {}
+    option = {
+        "option_id": story.get("selected_option_id") or "CURRENT_PLAN",
+        "enforce_word_ownership": _owns_program_words(plan),
+        "keeps": [{**seg, **(seg.get("spec") or {})} for seg in p0.active_keep_segments(plan)],
+        "deletes": [seg["spec"] for seg in plan.get("segments", []) if p0.decision_for_segment(seg) == "DELETE"],
+    }
+    prior = (plan.get("draft_provenance") or {}).get("speech_cut_check") or {}
+    if job is not None:
+        source = _read_json(Path(job) / "source_manifest.json")
+        frame = _frame_period(source) or frame
+        if source.get("words_path"):
+            source_words = _registered_words(Path(job), source)
+    if not frame:
+        fps = ((plan.get("chunk_cache") or {}).get("render_settings") or {}).get("fps_rational")
+        if fps and p0.parse_rational(fps) > 0:
+            frame = 1 / p0.parse_rational(fps)
+    result = audit_narrative_coherence(research, option, frame=frame, source_words=source_words)
+    if prior.get("registered_words") and not source_words and prior.get("timed_words_checked"):
+        result["defects"].append({
+            "code": "WORD_EVIDENCE_UNAVAILABLE", "severity": "WARN", "at_keep_id": "PLAN",
+            "detail": "复检时缺少原登记词表。", "restore_segment": None, "added_seconds": 0.0,
+            "why_restore": "重新核对词表与原片的对应关系，再复核剪口。",
+        })
+        result["warn_count"] += 1
+        result["defect_count"] += 1
+        if not result["fail_count"]:
+            result["status"] = "WARN"
+    if not any(d["code"] == "MISSING_TIMED_EVIDENCE" for d in result["defects"]):
+        rows = _normalize_transcript_rows(research)
+        result["speech_metrics"] = _speech_metrics(rows, option)
+        comparison = (plan.get("structural_options") or {}).get("option_comparison") or {}
+        _report_fit(result, _duration_fit(
+            float(sum(e - s for s, e in map(_span, option["keeps"]))),
+            _target(plan.get("target_duration_sec", comparison.get("target_duration_sec"))), _available_seconds(rows),
+            result["speech_metrics"]["speech_sec"],
+        ))
+    return result
+
+
+def _available_seconds(rows: list[dict[str, Any]]) -> float:
+    spans = _merge_intervals([(r["start"], r["end"]) for r in rows if _is_lexical(r["text"])])
+    return float(sum(e - s for s, e in spans))
+
+
+def _compare_options(research: dict[str, Any], doc: dict[str, Any], target: Any, *,
+                     frame: Fraction = Fraction(0), source_words: list[dict[str, Any]] | None = None) -> None:
+    """用当前研究和实际区间重算手工、自动两类方案；外部 JSON 中的旧审计结果不可信。"""
+    target = _target(target)
+    graph = build_deep_narrative_graph(research)
+    rows = _normalize_transcript_rows(research)
+    available = _available_seconds(rows)
+    doc["deep_narrative_graph"] = graph
+    audits = doc["coherence_audits"] = {}
+    comparison = doc["option_comparison"] = {
+        "target_duration_sec": target,
+        "source_duration_sec": doc["narrative_analysis"]["source_duration_sec"],
+        "ratio_basis": "原声比例按转录覆盖的节目时长估算。未知比例按讲话时长估算。角色不全则本人比例未知，混音效果待实听。",
+    }
+    for opt in doc["options"]:
+        oid = opt["option_id"]
+        audit = audits[oid] = audit_narrative_coherence(research, opt, frame=frame, source_words=source_words)
+        metrics = _speech_metrics(rows, opt)
+        fit = _duration_fit(opt["estimated_duration_sec"], target, available, metrics["speech_sec"])
+        _report_fit(audit, fit)
+        keeps = opt["keeps"]
+        details = {
+            "opening_diff": opt.get("opening_hook") or keeps[0]["semantic_basis"],
+            "argument_path_diff": [k["purpose"] for k in keeps],
+            "ending_diff": keeps[-1].get("ending_excerpt") or keeps[-1]["semantic_basis"],
+            "duration_fit": fit, "speech_metrics": metrics, **metrics,
+            "relisten_ranges": audit["relisten_ranges"],
+            "kept_source_ranges": [[k["in_sec"], k["out_sec"]] for k in keeps],
+            "omitted_sections": opt["omitted_sections"],
+        }
+        for key, value in details.items():
+            comparison.setdefault(key, {})[oid] = value
+
+
+# 常见虚词仅用于寻找跨章节反复出现的内容词。时间预算和语义依赖在候选组装时独立处理。
+_STOP_WORDS = set("the and with this that they them their for from about when what where then there would "
+                  "could should want don't was were are has had have she her his him you your just into like "
+                  "how why did not does but now really get think know been very some being will all can "
+                  "don won isn didn even look much make again never thought gonna myself".split())
+
+
+def _topic_words(text: str) -> set[str]:
+    return {w for w in _text_token_set(text) if (len(w) >= 3 or re.search(r"[\u4e00-\u9fff]", w))
+            and w not in _STOP_WORDS}
+
+
+def _story_units(
+    rows: list[dict[str, Any]], graph: dict[str, Any], words: list[dict[str, Any]],
+    research: dict[str, Any], goal: str | None,
+) -> list[dict[str, Any]]:
+    """以完整话轮和句子为最小单元，将问答、指代、限定和结果与必要的前文绑定。"""
+    word_spans = [(p0.parse_rational(w["start"]), p0.parse_rational(w["end"])) for w in words]
+    edges = {t for r in rows for t in (r["start"], r["end"])}
+    unsafe = set()
+    # 同步扫描，词边界证据不因转录句子的标点而失效。
+    starts = iter(sorted(word_spans))
+    pending = next(starts, None)
+    max_end = Fraction(0)
+    for t in sorted(edges):
+        while pending and pending[0] < t:
+            max_end = max(max_end, pending[1])
+            pending = next(starts, None)
+        if t < max_end:
+            unsafe.add(t)
+
+    qa_answers = {p["answer_index"] for p in graph["qa_pairs"]}
+    marked_turns = sum(r["text"].startswith(">>") for r in rows) >= 2
+    groups: list[list[int]] = []
+    for i, row in enumerate(rows):
+        if not _is_lexical(row["text"]):
+            continue
+        text = _speech(row)
+        if groups and i == groups[-1][-1] + 1:
+            prev = rows[i-1]
+            gap = row["start"] - prev["end"]
+            prev_text = _speech(prev)
+            linked = (
+                gap < 0 or prev["end"] in unsafe or row["start"] in unsafe or _joins_sentence(prev, row)
+                or (gap <= 8 and (i in qa_answers or _needs_reply(prev_text)
+                    or (_is_question(prev_text) and _is_question(text))
+                    or _qualifies(text) or _contextual_lead(text)))
+                or (marked_turns and not _turn_break(prev, row)
+                    and prev["end"] - rows[groups[-1][0]]["start"] < 60)
+            )
+            if linked:
+                groups[-1].append(i)
+                continue
+        groups.append([i])
+
+    chapters = (research.get("meta") or {}).get("chapters") or (research.get("analysis") or {}).get("coverage") or []
+    units = []
+    for indices in groups:
+        # 话轮末尾可能另起了一句悬空提问。仅剔除该完整问句，不能连整段论证一起抛弃。
+        while len(indices) > 1 and (TRAILING_INCOMPLETE_REGEX.search(_speech(rows[indices[-1]]))
+                                    or _needs_reply(_speech(rows[indices[-1]]))):
+            if _joins_sentence(rows[indices[-2]], rows[indices[-1]]):
+                break
+            indices = indices[:-1]
+        left, right = rows[indices[0]]["start"], max(rows[i]["end"] for i in indices)
+        if (left in unsafe or right in unsafe or TRAILING_INCOMPLETE_REGEX.search(_speech(rows[indices[-1]]))
+                or _needs_reply(_speech(rows[indices[-1]]))):
+            continue
+        chapter = next((str(ch.get("title") or ch.get("summary") or "") for ch in chapters if isinstance(ch, dict)
+                        and float(ch.get("start", 0)) <= float((left + right) / 2) < float(ch.get("end", 0))), "")
+        txt = " ".join(_speech(rows[i]) for i in indices)
+        roles = {_infer_row_attribution(rows[i], graph["primary_guest_speaker"]) for i in indices}
+        units.append({
+            "indices": indices, "start": left, "end": right, "duration": float(right - left),
+            "chapter": chapter, "text": txt, "terms": _topic_words(txt + " " + chapter),
+            "question": _is_question(txt), "turn": bool(TURNING_REGEX.search(txt) or PIVOT_REGEX.search(txt)),
+            "qualifier": _qualifies(txt), "causal": bool(CAUSAL_REGEX.search(txt)),
+            "conclusion": bool(CONCLUSION_REGEX.search(txt)),
+            "guest": "interviewee_quote" in roles, "editorial": roles == {"editorial_inference"},
+            "contextual_open": _contextual_lead(txt) or bool(re.search(
+                r"^(?:what|when|how|why|was|did|can|could|do)\b[^!.]{0,105}(?:\bthat (?:particular|time|one|day|feeling)\b|"
+                r"\bthe (?:situation|moment|second one|other one)\b)|^(?:那次|那段|这件事|刚才说的)", txt[:120], re.I)),
+        })
+
+    if len(units) < 2:
+        raise PlanDraftError("NARRATIVE_INSUFFICIENT_MATERIAL: 不足两个可独立编排的完整原声单元，请补充带时间轴的访谈。")
+    terms = [_topic_words(goal or ""), _topic_words(str((research.get("analysis") or {}).get("overview", "")))]
+    repeated = Counter(w for u in units for w in u["terms"])
+    for i, u in enumerate(units):
+        echo = sum(1 / repeated[w] for w in u["terms"] & units[-1]["terms"]) if i != len(units)-1 else 0
+        recurring = sum(1 for w in u["terms"] if 2 <= repeated[w] <= max(3, len(units)//3))
+        relevance = sum(min(5, len(t & u["terms"])) * weight for t, weight in zip(terms, (3, 1)))
+        u["relevance"] = min(8, echo * 8) + min(4, recurring) * 0.5 + relevance
+        u["has_answer"] = any(j in qa_answers for j in u["indices"])
+        u["closing_value"] = 5 * u["conclusion"] + 7 * (i == len(units)-1) + 1 * u["guest"]
+    return units
+
+
+def _anchor_units(rows, units, anchors):
+    """Bind a director's source-time marks to complete speech groups before duration optimisation."""
+    selected = {}
+    for raw in anchors or ():
+        if isinstance(raw, bool) or not isinstance(raw, (float, int)) or not math.isfinite(raw) or raw < 0:
+            raise PlanDraftError("INVALID_ANCHOR: 关键发言需填写原片内非负秒数。")
+        at = Fraction(str(raw))
+        matches = [i for i, u in enumerate(units) if any(
+            rows[j]["start"] <= at < rows[j]["end"] for j in u["indices"])]
+        if len(matches) != 1:
+            raise PlanDraftError(f"INVALID_ANCHOR: 原片 {raw:g} 秒没有唯一完整的对白，请避开音乐、停顿和未完成的发言。")
+        selected.setdefault(matches[0], []).append(raw)
+    return selected
+
+
+def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool,
+                first_choice: tuple[int, ...] = (), required: tuple[int, ...] = ()) -> tuple[int, ...]:
+    """在目标时长内组合完整单元。保留相邻语境，并为另一版寻找可独立前置的问答或转折。"""
+    # 每个时长桶分别保留连续和跳剪路径，避免逐句枚举所有子集。
+    quantum = max(0.2, target / 250)
+    limit = max(target * (8/7), sum(sorted(u["duration"] for u in units)[:2]))
+    required_duration = sum(units[i]["duration"] for i in required)
+    if required and required_duration > target * (8/7):
+        raise PlanDraftError(f"ANCHOR_BUDGET: 关键发言连同完整语境至少需要 {required_duration:.1f} 秒，"
+                             f"超出 {target:g} 秒目标的允许范围。请加长目标时长或减少标记。")
+    paths = {(0, False, 0): (0.0, 0.0, ())}
+    for i, u in enumerate(units):
+        next_paths = {}
+        base = (u["relevance"] + 2 * u["guest"] + 3 * u["has_answer"] + 2 * u["causal"]
+                + 2 * u["turn"] + 1 * u["qualifier"] - 4 * u["editorial"])
+        if alternative:
+            base += 2 * u["turn"] + 2 * u["qualifier"] + 1.5 * (i not in first_choice)
+        else:
+            base += 2 * u["has_answer"] + u["causal"]
+        value = (1 + base * 0.5) * math.sqrt(u["duration"] / 10)
+        for (_, adjacent, _), (score, length, seq) in paths.items():
+            if seq and adjacent:
+                prev = units[seq[-1]]
+                adjacent = (u["indices"][0] == prev["indices"][-1] + 1 and u["start"] - prev["end"] <= 2)
+            # Do not add unrelated passages only to differentiate two arrangements
+            # once the designated speech itself covers the requested duration.
+            choices = (True,) if i in required else (False,) if required_duration >= target else (True, False)
+            for take in choices:
+                duration = length + u["duration"] if take else length
+                if duration > limit + 1e-8:
+                    continue
+                new_score, new_seq = score, seq
+                if take:
+                    bonus = -3 if seq and not adjacent else 0
+                    if not seq:
+                        bonus += 2 * u["question"] - 8 * u["contextual_open"]
+                        # The chronological cut needs actual scene setting, especially before
+                        # a question containing a reference to an earlier time or event.
+                        if not alternative:
+                            bonus += max(0.0, 5 - i / 2) * (not u["contextual_open"])
+                    if seq and not adjacent and u["contextual_open"]:
+                        bonus -= 4
+                    new_score += value + bonus
+                    new_seq = seq + (i,)
+                key = (round(duration / quantum), take, min(2, len(new_seq)))
+                if key not in next_paths or new_score > next_paths[key][0]:
+                    next_paths[key] = (new_score, duration, new_seq)
+        paths = next_paths
+
+    candidates = []
+    for score, length, seq in paths.values():
+        if len(seq) < 2:
+            continue
+        if alternative:
+            # 前置一个有明确上下文的完整事件，不能把回答从问题中拆走。
+            first_line = units[first_choice[0]]["text"].strip().casefold()
+
+            def can_open(idx: int) -> bool:
+                return not units[idx]["contextual_open"] and units[idx]["text"].strip().casefold() != first_line
+
+            hooks = [idx for idx in seq[1:-1] or seq[1:] if can_open(idx)]
+            if not hooks and len(seq) > 2 and can_open(seq[-1]):
+                hooks = [seq[-1]]
+            if hooks:
+                def hook_value(j: int) -> float:
+                    unit = units[j]
+                    return (4 * unit["has_answer"] + 3 * unit["turn"] + 2 * unit["qualifier"]
+                            + 5 * bool(re.search(r"\b(?:why|how)\b|为什么|为何|如何", unit["text"], re.I))
+                            + unit["relevance"] + min(2, unit["duration"] / 10))
+                # The first marked group leads the flashback only if it can stand on its own.
+                hook = required[0] if required and required[0] in hooks else max(hooks, key=hook_value)
+                score += 0.4 * hook_value(hook)
+                seq = (hook,) + tuple(j for j in seq if j != hook)
+            shared = sum(units[j]["duration"] for j in seq if j in first_choice)
+            union = sum(units[j]["duration"] for j in set(seq) | set(first_choice))
+            if units[seq[0]]["text"].strip().casefold() == first_line or (shared / union >= 0.85 and tuple(sorted(seq)) == seq):
+                continue
+            # 资料充足时优先对照另一条证据链。短访谈允许整组问答重新编排。
+            if shared / union >= 0.85:
+                score -= 4
+        delta = abs(length - target)
+        score += units[seq[-1]]["closing_value"] - (20 + target / 2) * delta / target
+        candidates.append((delta <= target / 7 + 1e-8, score, -delta, seq))
+    if not candidates and required:
+        raise PlanDraftError("ANCHOR_BUDGET: 关键发言和必要语境无法同时组成两个不同版本。请加长目标时长或调整关键发言。")
+    if not candidates:
+        raise PlanDraftError("NARRATIVE_INSUFFICIENT_MATERIAL: 完整问答或限定不能拆开，无法生成两套不同的叙事，请补充可独立使用的原声。")
+    return max(candidates)[-1]
+
+
+def _build_option(rows: list[dict[str, Any]], units: list[dict[str, Any]], indices: tuple[int, ...],
+                  alternative: bool, goal: str | None) -> dict[str, Any]:
+    selected = [units[i] for i in indices]
+    first, last = selected[0], selected[-1]
+    opening = first["text"]
+    questions = [s.strip() for u in selected for s in re.split(r"(?<=[.!?。！？])\s*", u["text"])
+                 if _is_question(s)]
+    question = max(questions, key=lambda q: (bool(re.search(r"\bwhy\b|为何|为什么", q, re.I)),
+                                            not _contextual_lead(q), len(q)), default=None)
+    if question and not question.endswith(("?", "？")):
+        question = f"如何理解这段追问「{question}」？"
+    keeps = []
+    for pos, u in enumerate(selected):
+        rr = [rows[i] for i in u["indices"]]
+        attrs = {_infer_row_attribution(r, None) for r in rr}
+        speakers = {_speaker(r) for r in rr}
+        if pos == 0:
+            role = "以原声冷开场" if alternative else "提出核心问题" if u["question"] else "交代背景"
+        elif pos == len(selected)-1:
+            role = "用原话回应主线"
+        elif u["has_answer"]:
+            role = "保留追问及回应"
+        elif u["qualifier"]:
+            role = "说明适用条件与例外"
+        elif u["turn"]:
+            role = "展开转折"
+        elif u["causal"]:
+            role = "解释原因与后果"
+        else:
+            role = "补充原访谈语境"
+        topic = u["chapter"] or u["text"][:64]
+        transition = ("回溯此前背景" if pos and u["start"] < selected[pos-1]["start"]
+                      else "承接上一话轮" if pos and u["start"] == selected[pos-1]["end"]
+                      else "转入另一原片时段" if pos else "开篇")
+        keeps.append({
+            "id": f"K{pos+1}", "in_sec": p0.format_rational(u["start"]), "out_sec": p0.format_rational(u["end"]),
+            "attribution": next(iter(attrs)) if len(attrs) == 1 else "mixed_dialogue",
+            "speaker_id": next(iter(speakers)) if len(speakers) == 1 else "MULTIPLE_SPEAKERS",
+            "speaker_verified": len(speakers) == 1 and all(r["raw"].get("speaker_verified") is True for r in rr),
+            "purpose": f"{role} · {topic}", "semantic_basis": f"{float(u['start']):g}–{float(u['end']):g}s · {u['text'][:180]}",
+            "cut_why": f"{transition}，{role}。{topic}", "ending_excerpt": u["text"][-140:],
+            "source_row_indices": [r["index"] for r in rr],
+        })
+
+    reverse = any(b < a for a, b in zip(indices, indices[1:]))
+    return {
+        "option_id": "OPT_B_TENSION_REORDER" if alternative else "OPT_A_CHRONO_ARC",
+        "title": "方案 B · 先听关键回应，再回看经过" if reverse else "方案 B · 另一组原声切入" if alternative else "方案 A · 按原访谈顺序展开",
+        "opening_hook": opening[:160],
+        "narrative_thesis": f"从「{opening[:64]}」切入，{'回溯前因后' if reverse else '沿原访谈顺序'}以「{last['text'][-90:]}」收束。",
+        "story": {"one_big_question": goal or question or f"如何理解「{opening[:72]}」？",
+                  "one_big_answer": last["text"], "basis": "TRANSCRIPT_ONLY_EDITORIAL_PROPOSAL"},
+        "keeps": keeps,
+        **_complement(rows, keeps, alternative, rows[0]["start"], max(r["end"] for r in rows)),
+    }
+
+
+def suggest_dual_structural_options(
+    research: dict[str, Any], *, target_duration_sec: float | None = None, max_narration_ratio: float = 0.35,
+    goal: str | None = None, source_words: list[dict[str, Any]] | None = None,
+    anchor_seconds: list[float] | None = None,
+) -> dict[str, Any]:
+    """在完整语句、话轮和时长约束内提出两种编排，保留证据和不确定性。"""
+    rows = _normalize_transcript_rows(research)
+    if sum(_is_lexical(r["text"]) for r in rows) < 4:
+        raise PlanDraftError("NARRATIVE_TOO_SHORT_FOR_DUAL_SUGGEST: 不足 4 条带时间轴的有效发言，无法建立双方案。")
+    target = _target(target_duration_sec)
+    graph = build_deep_narrative_graph(research)
+    words = _lexical_words(research, source_words)
+    units = _story_units(rows, graph, words, research, goal)
+    budget = target or min(210.0, _available_seconds(rows))
+    marks = _anchor_units(rows, units, anchor_seconds)
+    a = _plan_units(units, budget, alternative=False, required=tuple(marks))
+    b = _plan_units(units, budget, alternative=True, first_choice=a, required=tuple(marks))
+    opt_a = _build_option(rows, units, a, False, goal)
+    opt_b = _build_option(rows, units, b, True, goal)
+    doc = build_dual_structural_options(
+        research, opt_a, opt_b, recommended_option_id=opt_a["option_id"],
+        recommendation_reason="待比较两种编排的语义风险与时长。", max_narration_ratio=max_narration_ratio,
+    )
+    _compare_options(research, doc, target, source_words=source_words)
+    goal_terms = _topic_words(goal or "")
+    doc["topic_check"] = {
+        "goal": goal, "anchor_seconds": list(dict.fromkeys(anchor_seconds or [])),
+        "needs_topic_review": True, "automatic_translation": False, "options": {},
+    }
+    for opt, indices in zip(doc["options"], (a, b)):
+        selected_terms = set().union(*(units[i]["terms"] for i in indices))
+        checks = []
+        for idx, times in marks.items():
+            keep = opt["keeps"][indices.index(idx)]
+            checks.append({"at": times, "keep_id": keep["id"], "source_start": keep["in_sec"],
+                           "source_end": keep["out_sec"], "excerpt": units[idx]["text"][:200]})
+        doc["topic_check"]["options"][opt["option_id"]] = {
+            "keyword_matches": sorted(goal_terms & selected_terms), "anchors": checks,
+            "no_goal_terms_found": bool(goal_terms and not (goal_terms & selected_terms))}
+    doc["auto_structure"] = {"version": 1, "timeline_sha256": {
+        opt["option_id"]: _geometry_digest(opt) for opt in doc["options"]
+    }}
+    _recommend_automatic(doc, budget)
+    return doc
+
+
+def _recommend_automatic(doc: dict[str, Any], budget: float) -> None:
+    audits = doc["coherence_audits"]
+    fit = doc["option_comparison"]["duration_fit"]
+    def risk(oid: str) -> tuple[int, int, int, float]:
+        return (audits[oid]["fail_count"], int(fit[oid]["status"] not in {"ON_TARGET", "UNSPECIFIED"}),
+                audits[oid]["warn_count"], abs(fit[oid]["actual_sec"] - budget))
+    aid, bid = (o["option_id"] for o in doc["options"])
+    choice = min((aid, bid), key=risk)
+    doc["recommended_option_id"] = choice
+    left, right = risk(aid), risk(bid)
+    basis = ("两版风险及目标时长偏差相同，优先保留原片顺序。" if left == right else
+             "两版风险相同，优先贴近目标时长。" if left[:3] == right[:3] else
+             "优先满足目标时长。" if left[0] == right[0] and left[1] != right[1] else
+             "优先保留连贯性风险较少的版本。")
+    doc["recommendation_reason"] = (
+        f"A 版 {fit[aid]['actual_sec']:g} 秒，{left[0]} 项错误、{left[2]} 项提醒。"
+        f"B 版 {fit[bid]['actual_sec']:g} 秒，{right[0]} 项错误、{right[2]} 项提醒。{basis}"
+        f"建议先复听{'A' if choice == aid else 'B'}版，核对转场和说话人。"
+    )

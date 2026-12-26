@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Director Video Studio · 公开交互演示台（原创虚构素材）</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #121826; --card: #182032; --line: rgba(148,163,184,0.18);
+    --text: #e2e8f0; --muted: #94a3b8; --amber: #f59e0b; --emerald: #10b981; --red: #ef4444; --cyan: #38bdf8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  .wrap { max-width: 1260px; margin: 0 auto; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .banner { background: linear-gradient(135deg, #172033, #0f172a); border: 1px solid rgba(245,158,11,0.35); border-radius: 10px; padding: 14px 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; }
+  .banner h1 { margin: 0; font-size: 18px; letter-spacing: 0.3px; }
+  .banner .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); background: rgba(15,23,42,0.8); color: var(--amber); }
+  .pill.ok { color: var(--emerald); border-color: rgba(16,185,129,0.4); }
+  .pill.err { color: var(--red); border-color: rgba(239,68,68,0.45); }
+  .pill.cyan { color: var(--cyan); border-color: rgba(56,189,248,0.45); }
+  .grid-2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .panel { min-width: 0; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .panel h2 { gap: 6px; flex-wrap: wrap; margin: 0 0 10px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .stage-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .stage-btn { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; color: var(--text); cursor: pointer; transition: 140ms; }
+  .stage-btn:hover, .stage-btn.active { border-color: var(--amber); background: #1e293b; }
+  .stage-btn .ag { font-family: var(--mono); font-size: 10px; color: var(--amber); }
+  .stage-btn .st { font-size: 12px; font-weight: 700; margin-top: 3px; }
+  .monitor { position: relative; min-height: 330px; background: radial-gradient(circle at 30% 25%, #1e293b, #060911); border-radius: 8px; border: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; }
+  .safe-box { position: absolute; inset: 10% 10%; border: 1px dashed rgba(245,158,11,0.35); pointer-events: none; }
+  .safe-box.hidden { display: none; }
+  .mon-top { display: flex; justify-content: space-between; align-items: center; z-index: 2; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .mon-mid { text-align: center; z-index: 2; padding: 10px 18px; }
+  .mon-mid .seg-tag { font-family: var(--mono); font-size: 11px; color: var(--cyan); }
+  .mon-mid .quote { font-size: 16px; font-weight: 600; margin-top: 6px; }
+  .sub-box { align-self: center; z-index: 2; background: rgba(2,6,23,0.85); border: 1px solid rgba(255,255,255,0.16); padding: 8px 14px; border-radius: 6px; font-size: 15px; text-align: center; white-space: pre-line; max-width: 90%; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  button.btn { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 11px; font-size: 12px; cursor: pointer; }
+  button.btn:hover { border-color: var(--amber); }
+  button.btn.primary { background: rgba(245,158,11,0.16); border-color: var(--amber); color: #fde68a; }
+  button.btn.danger { background: rgba(239,68,68,0.14); border-color: var(--red); color: #fecaca; }
+  input[type=range] { flex: 1; min-width: 140px; accent-color: var(--amber); }
+  .kv { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; font-size: 12px; margin-bottom: 8px; }
+  .kv .k { font-family: var(--mono); font-size: 11px; color: var(--amber); margin-bottom: 3px; }
+  .notice { font-size: 11px; color: var(--muted); background: rgba(15,23,42,0.7); border: 1px dashed var(--line); border-radius: 7px; padding: 8px 10px; }
+  .chunk-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  summary { cursor: pointer; color: var(--muted); }
+  button:focus-visible, summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  @media (max-width: 960px) { .grid-2, .grid-4, .stage-bar { grid-template-columns: minmax(0,1fr); } }
+  @media (max-width: 540px) {
+    .wrap { padding: 9px; gap: 10px; } .panel { padding: 11px; }
+    .banner { padding: 14px; } .banner h1 {font-size: 16px}
+    .mon-mid {padding: 10px 2px;} .mon-top { flex-wrap:wrap; gap:6px; }
+    .monitor { gap:14px; padding:10px; } .sub-box {font-size:14px;}
+    button.btn {min-height:40px;} .stage-btn {min-height:55px;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="banner">
+    <div>
+      <h1>DIRECTOR VIDEO STUDIO · 公开交互演示台</h1>
+      <div class="sub" id="projectSub">虚构示例 · 未渲染媒体、未调用模型</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <span class="pill ok">FICTIONAL AUTHORIZED DEMO</span>
+      <span class="pill cyan">LOCAL_MEDIA_ONLY DEFAULT</span>
+      <span class="pill err">HUMAN APPROVAL REQUIRED</span>
+    </div>
+  </header>
+
+  <section class="panel">
+    <h2><span>制作流程 · 选择阶段查看示例</span><span class="pill" id="stagePct">阶段 4 / 5</span></h2>
+    <div class="stage-bar" id="stageBar"></div>
+    <div class="notice" id="stageDesc" style="margin-top:10px;"></div>
+  </section>
+
+  <div class="grid-2">
+    <section class="panel">
+      <h2>
+        <span>字幕与剪辑对照</span>
+        <span class="pill" id="revPill">v1 初剪</span>
+      </h2>
+      <div class="monitor">
+        <div class="safe-box" id="safeBox"></div>
+        <div class="mon-top">
+          <span>SYNTHETIC PREVIEW · 非真实人物录像</span>
+          <span id="tcDisplay">00:00.00 / 00:00.00</span>
+        </div>
+        <div class="mon-mid">
+          <div class="seg-tag" id="segTag">K1</div>
+          <div class="quote" id="segQuote">点击播放或拖动进度条</div>
+        </div>
+        <div class="sub-box" id="subDisplay">--</div>
+      </div>
+      <div class="controls">
+        <button class="btn primary" id="btnPlay" type="button">▶ 播放模拟巡检</button>
+        <input id="scrubber" type="range" min="0" max="24" step="0.1" value="0">
+        <button class="btn" id="btnSafe" type="button">切换安全框</button>
+        <button class="btn" id="btnRevV1" type="button">看 v1 返工前</button>
+        <button class="btn primary" id="btnRevV2" type="button">看 v2 局部返工后</button>
+      </div>
+      <div class="kv" style="margin-top:10px;">
+        <div class="k">分块复用示意（v1 → v2）</div>
+        <div id="chunkProof"></div>
+        <div class="chunk-row" id="chunkBadges"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2><span>审片意见、返工对照与最终人工审批</span><span class="pill cyan" id="diffBadge">示例对照</span></h2>
+      <div class="kv" id="reworkCard"></div>
+      <div class="kv">
+        <div class="k">模型授权规则示例 · 无服务接入，未执行看听</div>
+        <div class="controls" style="margin:6px 0;">
+          <button class="btn primary" id="btnCapStd" type="button">默认模型 (Standard)</button>
+          <button class="btn" id="btnCapDown" type="button">本地隔离</button>
+          <button class="btn" id="btnCapAstra" type="button">假设已授权（仅示意）</button>
+        </div>
+        <div id="capDetail"></div>
+      </div>
+      <div class="kv">
+        <div class="k">最终人工审批红线（Human Approval Gate）</div>
+        <div>AI 审片与工作台仅辅助定位风险，<strong>绝不可自动签发 FINAL_MASTER.mp4</strong>。</div>
+        <div class="controls">
+          <button class="btn danger" id="btnTryAutoApprove" type="button">测试自动签发拦截</button>
+        </div>
+        <div class="notice" id="approvalGuardMsg" style="margin-top:6px;">正式交付前，需本人完整看听并确认这版成片。</div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>
+      <span>长访谈双结构方案对比与 7 类连贯性缺陷审计</span>
+      <span class="pill cyan" id="jaccardBadge">Jaccard --</span>
+    </h2>
+    <div class="controls" style="margin-top:0;margin-bottom:10px;">
+      <button class="btn primary" id="btnOptA" type="button">方案 A · 顺叙问答递进版</button>
+      <button class="btn" id="btnOptB" type="button">方案 B · 转折冲突倒叙版</button>
+    </div>
+    <div class="grid-2">
+      <div class="kv" id="optDetail"></div>
+      <div class="kv" id="coherenceDetail"></div>
+    </div>
+  </section>
+
+  <footer class="notice" id="licenseNotice"></footer>
+</div>
+
+<script>
+const SHOWCASE = {"dual_options": {"coherence_audits": {"OPT_A_CHRONO_ARC": {"defect_count": 0, "defects": [], "duration_fit": {"actual_sec": 24.0, "available_speech_sec": 36.0, "program_sec": 24.0, "program_shortfall_sec": 0.0, "program_status": "ON_TARGET", "shortfall_sec": 0.0, "speech_sec": 24.0, "speech_shortfall_sec": 0.0, "speech_status": "ON_TARGET", "status": "ON_TARGET", "target_range_sec": [20.571, 27.429], "target_sec": 24.0}, "fail_count": 0, "option_id": "OPT_A_CHRONO_ARC", "relisten_ranges": [{"previous_source_out_sec": 11.0, "reason": "复听跳剪两侧的语气、停顿和问答关系。", "source_range_sec": [23.0, 29.0]}], "schema_version": 1, "status": "PASS", "timed_words_checked": 0, "transcript_only_note": "连贯性审计基于完整文本转录与逻辑关系，不能替代人工连续听审语气与停顿。", "warn_count": 0, "word_evidence_sha256": null}, "OPT_B_TENSION_REORDER": {"defect_count": 0, "defects": [], "duration_fit": {"actual_sec": 23.0, "available_speech_sec": 36.0, "program_sec": 23.0, "program_shortfall_sec": 1.0, "program_status": "ON_TARGET", "shortfall_sec": 1.0, "speech_sec": 23.0, "speech_shortfall_sec": 1.0, "speech_status": "ON_TARGET", "status": "ON_TARGET", "target_range_sec": [20.571, 27.429], "target_sec": 24.0}, "fail_count": 0, "option_id": "OPT_B_TENSION_REORDER", "relisten_ranges": [{"previous_source_out_sec": 23.0, "reason": "复听跳剪两侧的语气、停顿和问答关系。", "source_range_sec": [0.0, 5.0]}], "schema_version": 1, "status": "PASS", "timed_words_checked": 0, "transcript_only_note": "连贯性审计基于完整文本转录与逻辑关系，不能替代人工连续听审语气与停顿。", "warn_count": 0, "word_evidence_sha256": null}}, "deep_narrative_graph": {"causal_chain_count": 1, "conclusion_count": 2, "counterexample_count": 1, "primary_guest_speaker": "GUEST", "qa_pair_count": 2, "turning_point_count": 2}, "option_comparison": {"argument_path_diff": {"OPT_A_CHRONO_ARC": ["提出核心问题 · 问题与代价", "用原话回应主线 · 转折、边界与理念"], "OPT_B_TENSION_REORDER": ["以原声冷开场 · 问题与代价", "用原话回应主线 · 问题与代价"]}, "attributed_guest_sec": {"OPT_A_CHRONO_ARC": 13.0, "OPT_B_TENSION_REORDER": 18.0}, "duration_fit": {"OPT_A_CHRONO_ARC": {"actual_sec": 24.0, "available_speech_sec": 36.0, "program_sec": 24.0, "program_shortfall_sec": 0.0, "program_status": "ON_TARGET", "shortfall_sec": 0.0, "speech_sec": 24.0, "speech_shortfall_sec": 0.0, "speech_status": "ON_TARGET", "status": "ON_TARGET", "target_range_sec": [20.571, 27.429], "target_sec": 24.0}, "OPT_B_TENSION_REORDER": {"actual_sec": 23.0, "available_speech_sec": 36.0, "program_sec": 23.0, "program_shortfall_sec": 1.0, "program_status": "ON_TARGET", "shortfall_sec": 1.0, "speech_sec": 23.0, "speech_shortfall_sec": 1.0, "speech_status": "ON_TARGET", "status": "ON_TARGET", "target_range_sec": [20.571, 27.429], "target_sec": 24.0}}, "ending_diff": {"OPT_A_CHRONO_ARC": "那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "OPT_B_TENSION_REORDER": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。"}, "interviewee_voice_ratio": {"OPT_A_CHRONO_ARC": 0.5417, "OPT_B_TENSION_REORDER": 0.7826}, "kept_source_ranges": {"OPT_A_CHRONO_ARC": [[0.0, 11.0], [23.0, 36.0]], "OPT_B_TENSION_REORDER": [[11.0, 23.0], [0.0, 11.0]]}, "omitted_sections": {"OPT_A_CHRONO_ARC": [{"range": [11.0, 23.0], "reason": "为保留完整问答与前因，略去此处 2 条发言。开头为「但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。」。"}], "OPT_B_TENSION_REORDER": [{"range": [23.0, 36.0], "reason": "为保留完整转折与回应，略去此处 2 条发言。开头为「那加上可选原生音视频理解模型之后，还需要人工最终审批吗？」。"}]}, "opening_diff": {"OPT_A_CHRONO_ARC": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "OPT_B_TENSION_REORDER": "但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。 并不是说自动化越多越好，相反如果不保留人工连续看听门槛，系统反而更容易误判。"}, "original_audio_ratio": {"OPT_A_CHRONO_ARC": 1.0, "OPT_B_TENSION_REORDER": 1.0}, "ratio_basis": "原声比例按转录覆盖的节目时长估算。未知比例按讲话时长估算。角色不全则本人比例未知，混音效果待实听。", "relisten_ranges": {"OPT_A_CHRONO_ARC": [{"previous_source_out_sec": 11.0, "reason": "复听跳剪两侧的语气、停顿和问答关系。", "source_range_sec": [23.0, 29.0]}], "OPT_B_TENSION_REORDER": [{"previous_source_out_sec": 23.0, "reason": "复听跳剪两侧的语气、停顿和问答关系。", "source_range_sec": [0.0, 5.0]}]}, "source_duration_sec": 36.0, "speech_metrics": {"OPT_A_CHRONO_ARC": {"attributed_guest_sec": 13.0, "interviewee_voice_ratio": 0.5417, "original_audio_ratio": 1.0, "speech_sec": 24.0, "unknown_speaker_ratio": 0.0, "unknown_speaker_sec": 0.0}, "OPT_B_TENSION_REORDER": {"attributed_guest_sec": 18.0, "interviewee_voice_ratio": 0.7826, "original_audio_ratio": 1.0, "speech_sec": 23.0, "unknown_speaker_ratio": 0.0, "unknown_speaker_sec": 0.0}}, "speech_sec": {"OPT_A_CHRONO_ARC": 24.0, "OPT_B_TENSION_REORDER": 23.0}, "target_duration_sec": 24.0, "unknown_speaker_ratio": {"OPT_A_CHRONO_ARC": 0.0, "OPT_B_TENSION_REORDER": 0.0}, "unknown_speaker_sec": {"OPT_A_CHRONO_ARC": 0.0, "OPT_B_TENSION_REORDER": 0.0}}, "options": [{"attribution_counts": {"mixed_dialogue": 2}, "deletes": [{"id": "D1", "in_sec": 11.0, "out_sec": 23.0, "reason": "为保留完整问答与前因，略去此处 2 条发言。开头为「但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。」。"}], "estimated_duration_sec": 24.0, "keep_count": 2, "keeps": [{"attribution": "mixed_dialogue", "cut_why": "开篇，提出核心问题。问题与代价", "ending_excerpt": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "id": "K1", "in_sec": 0.0, "out_sec": 11.0, "purpose": "提出核心问题 · 问题与代价", "semantic_basis": "0–11s · 为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "source_row_indices": [0, 1], "speaker_id": "MULTIPLE_SPEAKERS", "speaker_verified": false}, {"attribution": "mixed_dialogue", "cut_why": "转入另一原片时段，用原话回应主线。转折、边界与理念", "ending_excerpt": "那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "id": "K2", "in_sec": 23.0, "out_sec": 36.0, "purpose": "用原话回应主线 · 转折、边界与理念", "semantic_basis": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "source_row_indices": [4, 5], "speaker_id": "MULTIPLE_SPEAKERS", "speaker_verified": false}], "narration_duration_sec": 0.0, "narration_ratio": 0.0, "narrative_thesis": "从「为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓」切入，沿原访谈顺序以「那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。」收束。", "omitted_sections": [{"range": [11.0, 23.0], "reason": "为保留完整问答与前因，略去此处 2 条发言。开头为「但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。」。"}], "opening_hook": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "option_id": "OPT_A_CHRONO_ARC", "story": {"basis": "TRANSCRIPT_ONLY_EDITORIAL_PROPOSAL", "one_big_answer": "那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "one_big_question": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？"}, "title": "方案 A · 按原访谈顺序展开"}, {"attribution_counts": {"interviewee_quote": 1, "mixed_dialogue": 1}, "deletes": [{"id": "D1", "in_sec": 23.0, "out_sec": 36.0, "reason": "为保留完整转折与回应，略去此处 2 条发言。开头为「那加上可选原生音视频理解模型之后，还需要人工最终审批吗？」。"}], "estimated_duration_sec": 23.0, "keep_count": 2, "keeps": [{"attribution": "interviewee_quote", "cut_why": "开篇，以原声冷开场。问题与代价", "ending_excerpt": "但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。 并不是说自动化越多越好，相反如果不保留人工连续看听门槛，系统反而更容易误判。", "id": "K1", "in_sec": 11.0, "out_sec": 23.0, "purpose": "以原声冷开场 · 问题与代价", "semantic_basis": "11–23s · 但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。 并不是说自动化越多越好，相反如果不保留人工连续看听门槛，系统反而更容易误判。", "source_row_indices": [2, 3], "speaker_id": "GUEST", "speaker_verified": false}, {"attribution": "mixed_dialogue", "cut_why": "回溯此前背景，用原话回应主线。问题与代价", "ending_excerpt": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "id": "K2", "in_sec": 0.0, "out_sec": 11.0, "purpose": "用原话回应主线 · 问题与代价", "semantic_basis": "0–11s · 为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "source_row_indices": [0, 1], "speaker_id": "MULTIPLE_SPEAKERS", "speaker_verified": false}], "narration_duration_sec": 0.0, "narration_ratio": 0.0, "narrative_thesis": "从「但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。 并不是说自动化越多越好，相反如果不保留」切入，回溯前因后以「为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。」收束。", "omitted_sections": [{"range": [23.0, 36.0], "reason": "为保留完整转折与回应，略去此处 2 条发言。开头为「那加上可选原生音视频理解模型之后，还需要人工最终审批吗？」。"}], "opening_hook": "但是直到一次真实长访谈返工，我们不得不把旧流程推倒重来，只为让陌生用户三分钟就能跑起来。 并不是说自动化越多越好，相反如果不保留人工连续看听门槛，系统反而更容易误判。", "option_id": "OPT_B_TENSION_REORDER", "story": {"basis": "TRANSCRIPT_ONLY_EDITORIAL_PROPOSAL", "one_big_answer": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "one_big_question": "为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？"}, "title": "方案 B · 先听关键回应，再回看经过"}], "recommendation_reason": "A 版 24 秒，0 项错误、0 项提醒。B 版 23 秒，0 项错误、0 项提醒。两版风险相同，优先贴近目标时长。建议先复听A版，核对转场和说话人。", "recommended_option_id": "OPT_A_CHRONO_ARC", "structural_difference": {"duration_diff_sec": 1.0, "order_differs": false, "source_overlap_jaccard": 0.3056}}, "fictional_notice": "本演示台全部人物、对白与时间码均为项目原创虚构素材（Synthetic Public Demo Script），仅用于展示 Director Video Studio 多 Agent 剪辑、自动审片与局部返工流程，不含任何真实人物或第三方受版权保护素材。 画面、缓存与媒体编号均为示意。实际媒体检测请运行 media-demo。", "illustrative_cache_only": true, "media_measurements": "NOT_RUN", "program_duration_sec": 24.0, "project_title": "本地优先：为什么我们坚持可核验的剪辑工作流（虚构公开示例）", "review_capability_scenarios": {"astra_authorized": {"account_and_privacy_boundary": {"account_ownership": "user_owned_account_only", "credentials_stored_in_repo": false, "silent_media_upload_allowed": false}, "active_review_mode": "gpt_6_3_astra_native_av", "binding": {"media_sha256": "6583c48eacd0b803ba7d914d5cad7266d188c98f2ef18248aba72bf72008f7fa", "plan_hash": "c251913e02bed71df2e9cb98d7a795b8f5480448bb6602e7447419433e877ada"}, "capabilities": {"can_claim_real_audiovisual_viewing": false, "deterministic_signal_metrics": true, "human_continuous_viewing_required": true, "human_final_approval_required": true, "native_audio_video_inspection": true, "transcript_and_structure_audit": true}, "claim_boundary": "已核对申请中的候选标识。尚未调用模型，未传输或观看音视频。需要真实执行记录和本人完整看听。", "consent_scope": "fictional_public_showcase_review", "declared_model": "gpt-6.3-astra", "downgrade_reasons": [], "downgraded": false, "execution_status": "NOT_RUN", "media_consent_verified": true, "model_supports_native_av": true, "native_av_requested": true, "privacy_policy": "USER_AUTHORIZED_NATIVE_AV", "provider_verified": false, "raw_media_disclosure": false, "schema_version": 1}, "astra_privacy_downgraded": {"account_and_privacy_boundary": {"account_ownership": "user_owned_account_only", "credentials_stored_in_repo": false, "silent_media_upload_allowed": false}, "active_review_mode": "standard_evidence_plus_human", "binding": {"media_sha256": "6583c48eacd0b803ba7d914d5cad7266d188c98f2ef18248aba72bf72008f7fa", "plan_hash": "c251913e02bed71df2e9cb98d7a795b8f5480448bb6602e7447419433e877ada"}, "capabilities": {"can_claim_real_audiovisual_viewing": false, "deterministic_signal_metrics": true, "human_continuous_viewing_required": true, "human_final_approval_required": true, "native_audio_video_inspection": false, "transcript_and_structure_audit": true}, "claim_boundary": "当前采用标准审片模式（本地转录 + 音画量化指标 + 人工连续看听）；严禁将纯文本模型推断冒充真实视听观看或口型验收。", "consent_scope": null, "declared_model": "gpt-6.3-astra", "downgrade_reasons": ["PRIVACY_BOUNDARY_LOCAL_MEDIA_ONLY: 当前处于本地隔离媒体边界，禁止外发原始音视频帧或音频流。", "MISSING_MEDIA_CONSENT: 启用原生音视频审片须提供绑定当前候选哈希的用户显式授权。"], "downgraded": true, "execution_status": "NOT_RUN", "media_consent_verified": false, "model_supports_native_av": true, "native_av_requested": true, "privacy_policy": "LOCAL_MEDIA_ONLY", "provider_verified": false, "raw_media_disclosure": false, "schema_version": 1}, "standard": {"account_and_privacy_boundary": {"account_ownership": "user_owned_account_only", "credentials_stored_in_repo": false, "silent_media_upload_allowed": false}, "active_review_mode": "standard_evidence_plus_human", "binding": {"media_sha256": "6583c48eacd0b803ba7d914d5cad7266d188c98f2ef18248aba72bf72008f7fa", "plan_hash": "c251913e02bed71df2e9cb98d7a795b8f5480448bb6602e7447419433e877ada"}, "capabilities": {"can_claim_real_audiovisual_viewing": false, "deterministic_signal_metrics": true, "human_continuous_viewing_required": true, "human_final_approval_required": true, "native_audio_video_inspection": false, "transcript_and_structure_audit": true}, "claim_boundary": "当前采用标准审片模式（本地转录 + 音画量化指标 + 人工连续看听）；严禁将纯文本模型推断冒充真实视听观看或口型验收。", "consent_scope": null, "declared_model": "standard-text-reviewer", "downgrade_reasons": ["MODEL_WITHOUT_NATIVE_AV: 当前模型非 GPT-6.3 Astra，保持标准转录+指标+人工看听流程。", "NATIVE_AV_NOT_OPTED_IN: 用户未显式启用可选原生音视频审片模式。", "PRIVACY_BOUNDARY_LOCAL_MEDIA_ONLY: 当前处于本地隔离媒体边界，禁止外发原始音视频帧或音频流。"], "downgraded": false, "execution_status": "NOT_RUN", "media_consent_verified": false, "model_supports_native_av": false, "native_av_requested": false, "privacy_policy": "LOCAL_MEDIA_ONLY", "provider_verified": false, "raw_media_disclosure": false, "schema_version": 1}}, "revisions": {"v1": {"audio_pcm_sha256": null, "auto_review": {"counts": {"fail": 0, "grouped_total": 2, "info": 0, "raw_total": 2, "warn": 2}, "dimensions": {"dialogue_audio_sync": {"basis": "仅依据声明区间内原片与成片音频互相关测量；缺失实测保持 UNKNOWN。", "status": "UNKNOWN"}, "human_lipsync": {"basis": "自动信号相关不替代真实人类唇形与口型自然度确认。", "status": "HUMAN_REQUIRED"}, "subjective_audio_aesthetics": {"basis": "对白情绪张力、音乐留白美感与剪辑节奏自然度须人工连续看听。", "status": "HUMAN_REQUIRED"}, "transition_logic": {"basis": "综合剪口画面差值、来源-节目帧对照与词边界检查；1 帧字幕空洞单独归类不混同画面闪帧。", "status": "UNKNOWN"}}, "engine_version": "r17-auto-review-v4", "failed_checks": [], "grouped_issues": [{"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 4.35, "detail": "单行视觉宽度 47.0 超过上限 20.0", "max_line_units": 47.0, "target_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你们还坚持做本地可核验的开源剪辑工作台并公开全部中间证据"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-B0F62B27", "listening_range_sec": [0.0, 12.4], "member_issue_ids": ["SUBTITLE_LINE_WIDTH_EXCEEDED-B0F62B27"], "merged_count": 1, "priority_score": 74, "program_range_sec": [0.1, 10.9], "severity": "WARN", "source_range_sec": [0.1, 10.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_01 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据"}}, "target_id": "SUB_01"}, {"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 5.94, "detail": "单行视觉宽度 74.5 超过上限 20.0", "max_line_units": 74.5, "target_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC", "listening_range_sec": [9.6, 24.0], "member_issue_ids": ["SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC"], "merged_count": 1, "priority_score": 74, "program_range_sec": [11.1, 23.9], "severity": "WARN", "source_range_sec": [23.1, 35.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_02 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之\n后，还需要人工最终审批吗？ 归根结底，\n模型只是帮创作者更快定位风险，\n真正把时间还给内容本身，\n终审权永远属于人。"}}, "target_id": "SUB_02"}], "measurement_coverage": {"continuity": false, "frames": false, "word_edges": 0}, "media_sha256": "a264cab7b6b65232b65ee0ec6f4bb982840c5a4561048ae4a31cfb495d37bbc2", "normal_controls_preserved": {"continuous_source_motion_count": 0, "deliberate_transitions_count": 0, "fade_transitions_count": 0}, "plan_hash": "ad8d7c76fc113e0692f553435859454ab2edc62dff85691592b63016ae3467d0", "program_duration_sec": 24.0, "raw_issues": [{"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 4.35, "detail": "单行视觉宽度 47.0 超过上限 20.0", "max_line_units": 47.0, "target_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你们还坚持做本地可核验的开源剪辑工作台并公开全部中间证据"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-B0F62B27", "listening_range_sec": [0.0, 12.4], "priority_score": 74, "program_range_sec": [0.1, 10.9], "severity": "WARN", "source_range_sec": [0.1, 10.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_01 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据"}}, "target_id": "SUB_01"}, {"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 5.94, "detail": "单行视觉宽度 74.5 超过上限 20.0", "max_line_units": 74.5, "target_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC", "listening_range_sec": [9.6, 24.0], "priority_score": 74, "program_range_sec": [11.1, 23.9], "severity": "WARN", "source_range_sec": [23.1, 35.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_02 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之\n后，还需要人工最终审批吗？ 归根结底，\n模型只是帮创作者更快定位风险，\n真正把时间还给内容本身，\n终审权永远属于人。"}}, "target_id": "SUB_02"}], "resolution_diff": null, "schema_version": 1, "source_sha256": "d91f777af8824f697a4f68945596a848f7bd4c9375547e845edbea06fc3fdf05", "stale_evidence_errors": [], "status": "UNKNOWN", "top_priority_issues": [{"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 4.35, "detail": "单行视觉宽度 47.0 超过上限 20.0", "max_line_units": 47.0, "target_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你们还坚持做本地可核验的开源剪辑工作台并公开全部中间证据"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-B0F62B27", "listening_range_sec": [0.0, 12.4], "member_issue_ids": ["SUBTITLE_LINE_WIDTH_EXCEEDED-B0F62B27"], "merged_count": 1, "priority_score": 74, "program_range_sec": [0.1, 10.9], "severity": "WARN", "source_range_sec": [0.1, 10.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_01 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据"}}, "target_id": "SUB_01"}, {"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 5.94, "detail": "单行视觉宽度 74.5 超过上限 20.0", "max_line_units": 74.5, "target_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC", "listening_range_sec": [9.6, 24.0], "member_issue_ids": ["SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC"], "merged_count": 1, "priority_score": 74, "program_range_sec": [11.1, 23.9], "severity": "WARN", "source_range_sec": [23.1, 35.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_02 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之\n后，还需要人工最终审批吗？ 归根结底，\n模型只是帮创作者更快定位风险，\n真正把时间还给内容本身，\n终审权永远属于人。"}}, "target_id": "SUB_02"}], "unmeasured_checks": []}, "chunks": [{"id": "CHUNK_0001", "status": "RENDERED"}, {"id": "CHUNK_0002", "status": "RENDERED"}], "label": "v1 初剪候选（自动审片发现 SUB_01 超宽）", "media_sha256": "a264cab7b6b65232b65ee0ec6f4bb982840c5a4561048ae4a31cfb495d37bbc2", "plan_hash": "ad8d7c76fc113e0692f553435859454ab2edc62dff85691592b63016ae3467d0", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据"}, "segments": [{"cut_why": "开篇，提出核心问题。问题与代价", "decision": "KEEP", "id": "K1", "layer": "primary", "original_quote": "0–11s · 为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "program_in_sec": "0.0", "purpose": "提出核心问题 · 问题与代价", "spec": {"in_sec": "0.0", "out_sec": "11.0"}, "target_sec": "11.0"}, {"cut_why": "转入另一原片时段，用原话回应主线。转折、边界与理念", "decision": "KEEP", "id": "K2", "layer": "primary", "original_quote": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "program_in_sec": "11.0", "purpose": "用原话回应主线 · 转折、边界与理念", "spec": {"in_sec": "23.0", "out_sec": "36.0"}, "target_sec": "13.0"}], "subtitles": [{"end": 10.9, "id": "SUB_01", "lane": "ZH", "start": 0.1, "text": "为什么在大家都在追求一键黑盒出片的时候你们还坚持做本地可核验的开源剪辑工作台并公开全部中间证据", "type": "SUBTITLE"}, {"end": 23.9, "id": "SUB_02", "lane": "ZH", "start": 11.1, "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "type": "SUBTITLE"}]}, "v2": {"audio_pcm_sha256": null, "auto_review": {"counts": {"fail": 0, "grouped_total": 2, "info": 1, "raw_total": 2, "warn": 1}, "dimensions": {"dialogue_audio_sync": {"basis": "仅依据声明区间内原片与成片音频互相关测量；缺失实测保持 UNKNOWN。", "status": "UNKNOWN"}, "human_lipsync": {"basis": "自动信号相关不替代真实人类唇形与口型自然度确认。", "status": "HUMAN_REQUIRED"}, "subjective_audio_aesthetics": {"basis": "对白情绪张力、音乐留白美感与剪辑节奏自然度须人工连续看听。", "status": "HUMAN_REQUIRED"}, "transition_logic": {"basis": "综合剪口画面差值、来源-节目帧对照与词边界检查；1 帧字幕空洞单独归类不混同画面闪帧。", "status": "UNKNOWN"}}, "engine_version": "r17-auto-review-v4", "failed_checks": [], "grouped_issues": [{"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 5.94, "detail": "单行视觉宽度 74.5 超过上限 20.0", "max_line_units": 74.5, "target_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC", "listening_range_sec": [9.6, 24.0], "member_issue_ids": ["SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC"], "merged_count": 1, "priority_score": 74, "program_range_sec": [11.1, 23.9], "severity": "WARN", "source_range_sec": [23.1, 35.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_02 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之\n后，还需要人工最终审批吗？ 归根结底，\n模型只是帮创作者更快定位风险，\n真正把时间还给内容本身，\n终审权永远属于人。"}}, "target_id": "SUB_02"}, {"category": "subtitle_readability", "code": "SUBTITLE_LINE_COUNT_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 4.35, "detail": "共 3 行，超过上限 2 行", "max_line_units": 20.0, "target_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据"}, "issue_id": "SUBTITLE_LINE_COUNT_EXCEEDED-E215580C", "listening_range_sec": [0.0, 12.4], "member_issue_ids": ["SUBTITLE_LINE_COUNT_EXCEEDED-E215580C"], "merged_count": 1, "priority_score": 40, "program_range_sec": [0.1, 10.9], "severity": "INFO", "source_range_sec": [0.1, 10.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "edit_subtitle", "detail": "共 3 行，超过上限 2 行"}, "target_id": "SUB_01"}], "measurement_coverage": {"continuity": false, "frames": false, "word_edges": 0}, "media_sha256": "6583c48eacd0b803ba7d914d5cad7266d188c98f2ef18248aba72bf72008f7fa", "normal_controls_preserved": {"continuous_source_motion_count": 0, "deliberate_transitions_count": 0, "fade_transitions_count": 0}, "plan_hash": "c251913e02bed71df2e9cb98d7a795b8f5480448bb6602e7447419433e877ada", "program_duration_sec": 24.0, "raw_issues": [{"category": "subtitle_readability", "code": "SUBTITLE_LINE_COUNT_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 4.35, "detail": "共 3 行，超过上限 2 行", "max_line_units": 20.0, "target_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据"}, "issue_id": "SUBTITLE_LINE_COUNT_EXCEEDED-E215580C", "listening_range_sec": [0.0, 12.4], "priority_score": 40, "program_range_sec": [0.1, 10.9], "severity": "INFO", "source_range_sec": [0.1, 10.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "edit_subtitle", "detail": "共 3 行，超过上限 2 行"}, "target_id": "SUB_01"}, {"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 5.94, "detail": "单行视觉宽度 74.5 超过上限 20.0", "max_line_units": 74.5, "target_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC", "listening_range_sec": [9.6, 24.0], "priority_score": 74, "program_range_sec": [11.1, 23.9], "severity": "WARN", "source_range_sec": [23.1, 35.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_02 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之\n后，还需要人工最终审批吗？ 归根结底，\n模型只是帮创作者更快定位风险，\n真正把时间还给内容本身，\n终审权永远属于人。"}}, "target_id": "SUB_02"}], "resolution_diff": {"current_plan_hash": "c251913e02bed71df2e9cb98d7a795b8f5480448bb6602e7447419433e877ada", "new": [{"code": "SUBTITLE_LINE_COUNT_EXCEEDED", "issue_id": "SUBTITLE_LINE_COUNT_EXCEEDED-E215580C", "severity": "INFO", "status": "NEW", "target": "SUB_01"}], "new_count": 1, "previous_plan_hash": "ad8d7c76fc113e0692f553435859454ab2edc62dff85691592b63016ae3467d0", "remaining": [{"code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC", "severity": "WARN", "status": "OPEN", "target": "SUB_02"}], "remaining_count": 1, "resolved": [{"code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-B0F62B27", "status": "RESOLVED", "target": "SUB_01"}], "resolved_count": 1, "unverified": [], "unverified_count": 0}, "schema_version": 1, "source_sha256": "d91f777af8824f697a4f68945596a848f7bd4c9375547e845edbea06fc3fdf05", "stale_evidence_errors": [], "status": "UNKNOWN", "top_priority_issues": [{"category": "subtitle_readability", "code": "SUBTITLE_LINE_WIDTH_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 5.94, "detail": "单行视觉宽度 74.5 超过上限 20.0", "max_line_units": 74.5, "target_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。"}, "issue_id": "SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC", "listening_range_sec": [9.6, 24.0], "member_issue_ids": ["SUBTITLE_LINE_WIDTH_EXCEEDED-BB4A30AC"], "merged_count": 1, "priority_score": 74, "program_range_sec": [11.1, 23.9], "severity": "WARN", "source_range_sec": [23.1, 35.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "reflow_subtitle", "detail": "对 SUB_02 执行确定性双行断行以降低单行阅读宽度", "proposed_patch": {"op": "replace_subtitle", "subtitle_id": "SUB_02", "text": "23–36s · 那加上可选原生音视频理解模型之\n后，还需要人工最终审批吗？ 归根结底，\n模型只是帮创作者更快定位风险，\n真正把时间还给内容本身，\n终审权永远属于人。"}}, "target_id": "SUB_02"}, {"category": "subtitle_readability", "code": "SUBTITLE_LINE_COUNT_EXCEEDED", "confidence_basis": "基于字幕文本字符数、视觉行宽和显示时长确定性计算；实际观感字号与遮挡需人工观看确认。", "evidence": {"cps": 4.35, "detail": "共 3 行，超过上限 2 行", "max_line_units": 20.0, "target_id": "SUB_01", "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据"}, "issue_id": "SUBTITLE_LINE_COUNT_EXCEEDED-E215580C", "listening_range_sec": [0.0, 12.4], "member_issue_ids": ["SUBTITLE_LINE_COUNT_EXCEEDED-E215580C"], "merged_count": 1, "priority_score": 40, "program_range_sec": [0.1, 10.9], "severity": "INFO", "source_range_sec": [0.1, 10.9], "status": "ADVISORY_WARN", "suggested_action": {"action": "edit_subtitle", "detail": "共 3 行，超过上限 2 行"}, "target_id": "SUB_01"}], "unmeasured_checks": []}, "chunks": [{"id": "CHUNK_0001", "status": "REBUILT"}, {"id": "CHUNK_0002", "status": "REUSED_CACHE"}], "label": "v2 局部返工后（分块示意，未渲染）", "media_sha256": "6583c48eacd0b803ba7d914d5cad7266d188c98f2ef18248aba72bf72008f7fa", "plan_hash": "c251913e02bed71df2e9cb98d7a795b8f5480448bb6602e7447419433e877ada", "segments": [{"cut_why": "开篇，提出核心问题。问题与代价", "decision": "KEEP", "id": "K1", "layer": "primary", "original_quote": "0–11s · 为什么在大家都在追求一键黑盒出片的时候，你们还坚持做本地可核验工具？ 因为创作者最怕改一句字幕整片重渲，所以第一天我们就把分块缓存和版本哈希摆在明面上。", "program_in_sec": "0.0", "purpose": "提出核心问题 · 问题与代价", "spec": {"in_sec": "0.0", "out_sec": "11.0"}, "target_sec": "11.0"}, {"cut_why": "转入另一原片时段，用原话回应主线。转折、边界与理念", "decision": "KEEP", "id": "K2", "layer": "primary", "original_quote": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "program_in_sec": "11.0", "purpose": "用原话回应主线 · 转折、边界与理念", "spec": {"in_sec": "23.0", "out_sec": "36.0"}, "target_sec": "13.0"}], "subtitles": [{"end": 10.9, "id": "SUB_01", "lane": "ZH", "start": 0.1, "text": "为什么在大家都在追求一键黑盒出片的时候你\n们还坚持做本地可核验的开源剪辑工作台并公\n开全部中间证据", "type": "SUBTITLE"}, {"end": 23.9, "id": "SUB_02", "lane": "ZH", "start": 11.1, "text": "23–36s · 那加上可选原生音视频理解模型之后，还需要人工最终审批吗？ 归根结底，模型只是帮创作者更快定位风险，真正把时间还给内容本身，终审权永远属于人。", "type": "SUBTITLE"}]}}, "schema_version": 1, "source_duration_sec": 36.0, "workflow_stages": [{"agent": "Director", "desc": "读取本地转录与元数据，建立独立任务目录，绝不上传原始文件。", "id": "import", "progress": 20, "status": "DONE", "title": "1. 导入虚构授权素材"}, {"agent": "Director", "desc": "生成顺叙递进版 vs 转折倒叙版，检出问答/指代/反例丢失风险并供用户择一。", "id": "plan", "progress": 45, "status": "DONE", "title": "2. 双结构方案与 7 类连贯性审计"}, {"agent": "Editor", "desc": "在零外网隔离环境分块渲染候选，自动审片精准定位 SUB_01 超宽并给出可执行补丁。", "id": "render_v1", "progress": 70, "status": "DONE", "title": "3. 隔离分块渲染与自动审片 (v1)"}, {"agent": "Editor + Reviewer", "desc": "模拟首段重建及其余分块复用，已复算字幕排版，未解码音频。", "id": "rework_v2", "progress": 90, "status": "DONE", "title": "4. 局部返工与返工对照 (v2)"}, {"agent": "Human Gate", "desc": "工作台与 AI 绝不代签 FINAL_MASTER.mp4；须真人连续看听后在主对话发送精确批准原话。", "id": "human_gate", "progress": 100, "status": "PENDING_HUMAN_APPROVAL", "title": "5. 最终人工审批边界"}]};
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let curRev = "v2";
+  let curOptIdx = 0;
+  let curTime = 0;
+  let playing = false;
+  let timer = null;
+
+  $("licenseNotice").textContent = SHOWCASE.fictional_notice;
+  $("projectSub").textContent = SHOWCASE.project_title + " · 文字分析与模拟进度 · 未渲染媒体、未调用模型";
+  $("scrubber").max = SHOWCASE.program_duration_sec;
+
+  const stageBar = $("stageBar");
+  SHOWCASE.workflow_stages.forEach((s, idx) => {
+    const btn = document.createElement("button");
+    btn.className = "stage-btn" + (idx === 3 ? " active" : "");
+    btn.innerHTML = `<div class="ag">${s.agent} · ${s.status}</div><div class="st">${s.title}</div>`;
+    btn.onclick = () => {
+      document.querySelectorAll(".stage-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      $("stagePct").textContent = `阶段 ${idx+1} / ${SHOWCASE.workflow_stages.length}`;
+      $("stageDesc").textContent = `[${s.agent}] ${s.desc}`;
+      if (s.id === "render_v1") setRev("v1");
+      if (s.id === "rework_v2" || s.id === "human_gate") setRev("v2");
+    };
+    stageBar.appendChild(btn);
+  });
+  $("stageDesc").textContent = `[${SHOWCASE.workflow_stages[3].agent}] ${SHOWCASE.workflow_stages[3].desc}`;
+
+  function updateFrame(t) {
+    curTime = Math.max(0, Math.min(SHOWCASE.program_duration_sec, Number(t) || 0));
+    $("scrubber").value = curTime.toFixed(1);
+    $("tcDisplay").textContent = `${curTime.toFixed(2)}s / ${SHOWCASE.program_duration_sec.toFixed(2)}s`;
+    const rev = SHOWCASE.revisions[curRev];
+    const seg = rev.segments.find((s) => {
+      const p0 = Number(s.program_in_sec);
+      return curTime >= p0 && curTime < p0 + Number(s.target_sec);
+    }) || rev.segments[rev.segments.length - 1];
+    $("segTag").textContent = `${seg.id} · 原片 ${seg.spec.in_sec}s..${seg.spec.out_sec}s · ${seg.purpose}`;
+    $("segQuote").textContent = seg.original_quote;
+    const sub = rev.subtitles.find((s) => curTime >= s.start && curTime < s.end);
+    $("subDisplay").textContent = sub ? sub.text : "（当前帧无字幕 / 气口留白）";
+  }
+
+  function setRev(key) {
+    curRev = key;
+    const rev = SHOWCASE.revisions[key];
+    $("revPill").textContent = rev.label;
+    $("btnRevV1").className = key === "v1" ? "btn primary" : "btn";
+    $("btnRevV2").className = key === "v2" ? "btn primary" : "btn";
+    const ar = rev.auto_review;
+    const rd = ar.resolution_diff;
+    $("chunkProof").textContent =
+      `计划编号 ${rev.plan_hash.slice(0, 12)} · 未执行音频或视频解码`;
+    const cb = $("chunkBadges");
+    cb.innerHTML = "";
+    rev.chunks.forEach((c) => {
+      const sp = document.createElement("span");
+      sp.className = "pill " + (c.status === "REUSED_CACHE" ? "ok" : "cyan");
+      sp.textContent = `${c.id}: ${c.status}`;
+      cb.appendChild(sp);
+    });
+    if (rd) {
+      $("diffBadge").textContent = `文字复算 ${rd.resolved_count} 项已消除 · 待处理 ${rd.remaining_count} · 新增 ${rd.new_count}`;
+      $("reworkCard").innerHTML = `<div class="k">局部返工对照结果（v1 → v2）</div>`
+        + `<div>已关闭项：${rd.resolved.map((x) => `${x.code}@${x.target} (RESOLVED)`).join("、") || "无"}</div>`
+        + `<div>仅展示预期复用范围。实测结果以独立 media-demo 报告为准。</div>`;
+    } else {
+      const top = ar.top_priority_issues[0];
+      $("diffBadge").textContent = `待处理 ${ar.counts.raw_total} 条`;
+      $("reworkCard").innerHTML = `<div class="k">v1 自动审片定位与可执行修复建议</div>`
+        + `<div>${top ? `[${top.severity}][${top.code}] @ ${top.target_id || top.program_range_sec} · ${(top.suggested_action||{}).detail||""}` : "无问题"}</div>`
+        + `<div style="margin-top:4px;color:var(--emerald);">可执行补丁：<code>${JSON.stringify(rev.proposed_patch)}</code></div>`;
+    }
+    updateFrame(curTime);
+  }
+
+  function setCap(key) {
+    const cap = SHOWCASE.review_capability_scenarios[key];
+    const active = cap.active_review_mode === "gpt_6_3_astra_native_av";
+    ["standard","astra_privacy_downgraded","astra_authorized"].forEach((name,i)=>{
+      const button = $(["btnCapStd","btnCapDown","btnCapAstra"][i]);
+      button.classList.toggle("primary",name===key);
+      button.setAttribute("aria-pressed", String(name===key));
+    });
+    $("capDetail").innerHTML =
+      '<div>此页只演示权限判断，未向模型发送任何素材。</div>'
+      + '<details style="margin-top:6px;"><summary>查看模式和限制</summary>'
+      +
+      `<div>模拟配置 <span class="pill ${active ? "ok" : "cyan"}">${cap.active_review_mode}</span> · 模型：<code>${cap.declared_model}</code> · 隐私策略：<code>${cap.privacy_policy}</code></div>`
+      + `<div style="margin-top:4px;">${cap.claim_boundary}</div>`
+      + (cap.downgrade_reasons.length ? `<div style="margin-top:4px;color:var(--amber);">降级/拦截原因：${cap.downgrade_reasons.join("；")}</div>` : "") + "</details>";
+  }
+
+  function setOpt(idx) {
+    curOptIdx = idx;
+    const dual = SHOWCASE.dual_options;
+    const opt = dual.options[idx];
+    const aud = dual.coherence_audits[opt.option_id];
+    $("btnOptA").className = idx === 0 ? "btn primary" : "btn";
+    $("btnOptB").className = idx === 1 ? "btn primary" : "btn";
+    $("jaccardBadge").textContent = `重叠度 Jaccard=${dual.structural_difference.source_overlap_jaccard} · 顺序重排=${dual.structural_difference.order_differs}`;
+    $("optDetail").innerHTML =
+      `<div class="k">${opt.option_id} · ${opt.title}</div>`
+      + `<div>开篇钩子：${opt.opening_hook}</div>`
+      + `<div>核心论点：${opt.narrative_thesis}</div>`
+      + `<div>预计时长：${opt.estimated_duration_sec}s · 受访者原声占比：${Number.isFinite(dual.option_comparison.interviewee_voice_ratio[opt.option_id]) ? (dual.option_comparison.interviewee_voice_ratio[opt.option_id] * 100).toFixed(1) + "%" : "未知"}</div>`;
+    const defs = (aud.defects || []).map((d) => `<li>[${d.severity}] ${d.code} @ ${d.at_keep_id}：${d.detail}</li>`).join("");
+    $("coherenceDetail").innerHTML =
+      `<div class="k">7 类内容连贯性审计：${aud.status}（缺陷 ${aud.defect_count} 处）</div>`
+      + (defs ? `<ul style="margin:4px 0 0 18px;padding:0;">${defs}</ul>` : "<div>未发现问答断层、指代悬空、反例丢失或结尾悬空。</div>")
+      + `<div style="margin-top:6px;color:var(--muted);">全片图谱：${dual.deep_narrative_graph.qa_pair_count} 问答对 / ${dual.deep_narrative_graph.turning_point_count} 转折 / ${dual.deep_narrative_graph.counterexample_count} 反例限定 / ${dual.deep_narrative_graph.conclusion_count} 结论</div>`;
+  }
+
+  $("btnPlay").onclick = () => {
+    playing = !playing;
+    $("btnPlay").textContent = playing ? "⏸ 暂停巡检" : "▶ 播放模拟巡检";
+    if (playing) {
+      timer = setInterval(() => {
+        let nxt = curTime + 0.2;
+        if (nxt > SHOWCASE.program_duration_sec) nxt = 0;
+        updateFrame(nxt);
+      }, 200);
+    } else if (timer) {
+      clearInterval(timer);
+    }
+  };
+  $("scrubber").oninput = (e) => updateFrame(e.target.value);
+  $("btnSafe").onclick = () => $("safeBox").classList.toggle("hidden");
+  $("btnRevV1").onclick = () => setRev("v1");
+  $("btnRevV2").onclick = () => setRev("v2");
+  $("btnCapStd").onclick = () => setCap("standard");
+  $("btnCapDown").onclick = () => setCap("astra_privacy_downgraded");
+  $("btnCapAstra").onclick = () => setCap("astra_authorized");
+  $("btnOptA").onclick = () => setOpt(0);
+  $("btnOptB").onclick = () => setOpt(1);
+  $("btnTryAutoApprove").onclick = () => {
+    $("approvalGuardMsg").textContent =
+      "已拦截（UI_APPROVAL_FORBIDDEN）：系统禁止通过网页按钮或 AI 模型自动签发 FINAL_MASTER.mp4。请完整看听真实成片后由真人在主对话发送精确批准原话。";
+  };
+
+  setRev("v2");
+  setCap("standard");
+  setOpt(0);
+})();
+</script>
+</body>
+</html>

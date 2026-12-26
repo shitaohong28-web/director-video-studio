@@ -3,7 +3,7 @@ import argparse, hashlib, json, re, os
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 FILES=[
- 'public.gitignore','AGENTS.md','README.public.md','THIRD_PARTY_NOTICES.md','RELEASE_CHECKLIST.md',
+ 'public.gitignore','AGENTS.md','README.public.md','Start.html','Demo.html','DEPENDENCIES.md','THIRD_PARTY_NOTICES.md','RELEASE_CHECKLIST.md','start-studio.ps1','setup-windows.ps1',
  'modules/video-director-agent/director.py','modules/video-director-agent/studio_assets.py',
  'modules/video-director-agent/studio_pipeline.py','modules/video-director-agent/source_review.py',
  'modules/video-director-agent/cinematic.py','modules/video-director-agent/topic_guard.py',
@@ -18,11 +18,11 @@ FILES=[
  'modules/video-reviewer-agent/report_commit.py',
  'modules/video-reviewer-agent/cinematic-reference-library/references.json',
  'modules/video-reviewer-agent/cinematic-reference-library/techniques.json',
- 'tools/studio_profiles.py','tools/studio_context.py','tools/studio_local.py','tools/install_studio.py',
+ 'tools/studio_profiles.py','tools/studio_context.py','tools/studio_local.py','tools/install_studio.py','tools/studio_quickstart.py','tools/studio_bootstrap.py','tools/studio_showcase.py','tools/review_capabilities.py',
  'tools/export_studio.py','tools/chunk_cache.py','tools/t04_contract.py','tools/t04_sampling.py',
  'tools/t05_audio_contract.py','tools/t05_audio_observation.py','tools/dialogue_master.py',
  'tools/video_clock.py','tools/pool_retime.py','tools/time_mapping.py','tools/broll_sampling.py',
- 'tools/sync_inventory.py','tools/subtitle_guard.py','tools/cut_continuity.py','tools/interview_signals.py',
+ 'tools/sync_inventory.py','tools/subtitle_guard.py','tools/cut_continuity.py','tools/interview_signals.py','tools/editorial_auto_review.py',
  'tools/plan_drafter.py','tools/t19_content_sync.py','tools/director_job_lock.py',
  'tools/evidence_revision.py','tools/revision_transaction.py','tools/revision_write_fence.py',
  'tools/studio_budget.py',
@@ -48,7 +48,11 @@ FILES += ['profiles/'+n for n in ['README.md','profile.schema.json','default.jso
 FILES += ['.codex/agents/'+n+'.toml' for n in ['video-director','video-reviewer','video-editor','video-research','image-to-video']]
 FILES += ['modules/video-director-agent/providers/'+n for n in ['README.md','__init__.py','__main__.py','adapter.py','catalog.json']]
 FILES += ['tools/workflow-contracts/'+n+'.schema.json' for n in ['dispatch','revision-diff','revision','stage']]
-FILES += ['tools/test_export_studio.py','tools/public_smoke.py']
+FILES += ['tools/test_export_studio.py','tools/public_smoke.py','tools/test_r16_public_onboarding.py','tools/test_r16_auto_review.py','tools/test_r16_narrative_restructuring.py','tools/test_r16_windows_installer.py','tools/test_r16_astra_review_mode.py','tools/test_r16_workbench_and_showcase.py']
+FILES += ['tools/studio_environment.py','tools/studio_media_demo.py','tools/studio_interview_draft.py',
+          'tools/studio_options_view.py','tools/subtitle_recheck.py','tools/test_r17_setup.py',
+          'tools/test_r17_import.py','tools/test_r17_narrative.py','tools/test_r17_evidence.py',
+          'tools/test_r17_integration.py','tools/studio_material_preview.py','tools/studio_preview_evidence.py','tools/interview_captions.py','tools/studio_preview_view.py','tools/test_r17_preview.py']
 FILES += ['modules/video-director-agent/editorial-quality/v3/'+n+'.md'
           for n in ('ARCHITECTURE','KNOWLEDGE','STORYTELLING','VISUAL_AESTHETICS')]
 PUBLIC_NAMES={'README.public.md':'README.md','public.gitignore':'.gitignore'}

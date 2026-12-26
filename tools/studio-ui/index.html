@@ -62,8 +62,24 @@
         </section>
       </aside>
 
-      <!-- 中栏：16:9 广播级安全框监视台 + 交互式 4 轨时间轴 + 7 标签深检区 -->
+      <!-- 中栏：多 Agent 任务流转总览条 + 16:9 广播级安全框监视台 + 交互式 4 轨时间轴 + 标签深检区 -->
       <main class="center-stage">
+        <!-- 多 Agent 任务流转与审片模式总览条（Director / Editor / Reviewer / Human Gate） -->
+        <section class="panel panel-tight handoff-strip-panel" id="agentHandoffStripPanel">
+          <div class="panel-head">
+            <div class="head-left">
+              <h2 class="panel-title">多 Agent 任务流转与审片能力边界</h2>
+              <span class="mono-badge" id="workflowProgressBadge">进度 0%</span>
+            </div>
+            <span class="mono-badge" id="reviewCapabilityBadge">审片模式：Standard (转录+指标+人工)</span>
+          </div>
+          <div class="handoff-progress-track" aria-hidden="true">
+            <div class="handoff-progress-fill" id="workflowProgressFill" style="width:0%"></div>
+          </div>
+          <div class="handoff-role-grid" id="agentHandoffStrip"></div>
+          <div class="rework-compare-banner" id="reworkCompareSummary">返工对照：尚无返工记录（局部返工后将在此展示已解决 / 仍待处理 / 缓存复用摘要）</div>
+        </section>
+
         <!-- 广播级 16:9 结构化审片监视器 -->
         <section class="panel stage-panel">
           <div class="stage-grid">

@@ -6,7 +6,7 @@ import re
 import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlunsplit
-from work_index import legacy_output_roots, load_records, merge_records, save_index, delivery_metadata
+from work_index import legacy_output_roots, load_records, merge_records, save_index, delivery_metadata, index_path
 
 
 class TopicSelectionError(ValueError):
@@ -44,49 +44,51 @@ def url_key(value):
     return urlunsplit((u.scheme.lower(), u.netloc.lower(), u.path.rstrip('/'), u.query, ''))
 
 
+def _history_config():
+    # This module is also used independently from the Director CLI.
+    import sys
+    tools = str(Path(__file__).resolve().parents[2] / 'tools')
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    from studio_environment import read_config, resolve_config_path
+    path = resolve_config_path()
+    config = read_config(path)
+    if config is None and os.environ.get('VIDEO_DIRECTOR_ENVIRONMENT_CONFIG'):
+        raise TopicSelectionError('HISTORY_CONFIG_MISSING: ' + str(path))
+    return config or {}, (path.parent.parent if path.parent.name == 'config' else path.parent)
+
+
+def _registered_legacy_roots(config):
+    # Legacy discovery outside the configured workspace is opt-in.
+    return legacy_output_roots({**config, 'include_legacy_outputs':config.get('include_legacy_outputs') is True})
+
+
 def default_roots(jobs=None):
-    private_home = Path(os.environ.get('VIDEO_DIRECTOR_HOME', Path.home() / '.video-director')).resolve()
-    env = private_home / 'environment.json'
-    if not env.is_file() and os.environ.get('VIDEO_DIRECTOR_ENVIRONMENT_CONFIG'):
-        env = Path(os.environ['VIDEO_DIRECTOR_ENVIRONMENT_CONFIG'])
-    config = read(env) if env.is_file() else {}
+    """Only registered locations. A jobs directory conveys no authority over its parents."""
+    config, private_home = _history_config()
+    roots = [private_home / 'jobs/director']
     explicit = os.environ.get('VIDEO_DIRECTOR_HISTORY_ROOTS')
     if explicit is not None:
-        roots = [private_home / 'jobs/director']
-        roots += [Path(p) for p in explicit.split(os.pathsep) if p.strip()]
-        roots += [Path(p) for p in config.get('project_history_roots', [])]
-        if jobs is not None:
-            roots.append(Path(jobs))
-        return list(dict.fromkeys(p.resolve() for p in roots if p.is_dir()))
-    if os.environ.get('VIDEO_STUDIO_OUTPUT_ROOT'):
-        roots = [private_home / 'jobs/director', Path(os.environ['VIDEO_STUDIO_OUTPUT_ROOT']) / 'jobs']
-        if jobs is not None:
-            roots.append(Path(jobs))
-        return list(dict.fromkeys(p.resolve() for p in roots if p.is_dir()))
-    if config.get('isolated_history') is True:
-        roots = [private_home / 'jobs/director']
-        roots += [Path(p) for p in config.get('project_history_roots', [])]
-        roots += legacy_output_roots(config)
-        if jobs is not None:
-            roots.append(Path(jobs))
-        return list(dict.fromkeys(p.resolve() for p in roots if p.is_dir()))
-    production = Path(config['director_jobs']).parents[2] if config.get('director_jobs') else Path(__file__).resolve().parents[2]
-    roots = [production, production / 'modules/video-director-agent/jobs', private_home / 'jobs/director']
-    # Existing sibling video projects and archive containers, not the whole disk.
-    try:
-        if production.parent.is_dir():
-            roots += [p for p in production.parent.iterdir() if p.is_dir() and
-                      (any(s in p.name.casefold() for s in ('documentary', 'naval-', 'archive', '归档'))
-                       or any((p / n).is_file() for n in ('STATE.json', 'MASTER_EDIT_PLAN.json', 'PROJECT_BRIEF.md',
-                                                        'reports/AUTOPILOT_CHECKPOINT.md')))]
-    except PermissionError:
-        pass
-    roots.append(production.parent / 'VIDEO')
-    roots += [Path(p) for p in config.get('project_history_roots', [])]
-    roots += legacy_output_roots(config)
+        roots.extend(Path(p) for p in explicit.split(os.pathsep) if p.strip())
+    elif os.environ.get('VIDEO_STUDIO_OUTPUT_ROOT'):
+        roots.append(Path(os.environ['VIDEO_STUDIO_OUTPUT_ROOT']) / 'jobs')
+    else:
+        if config.get('director_jobs'):
+            roots.append(Path(config['director_jobs']))
+        roots += _registered_legacy_roots(config)
+    registered = config.get('project_history_roots', [])
+    if not isinstance(registered, list) or not all(isinstance(v, str) and v.strip() for v in registered):
+        raise TopicSelectionError('HISTORY_CONFIG_INVALID: project_history_roots')
+    roots += [Path(p) for p in registered]
     if jobs is not None:
         roots.append(Path(jobs))
-    return list(dict.fromkeys(p.resolve() for p in roots if p.is_dir()))
+    selected = []
+    for path in roots:
+        if not path.is_absolute() or path.resolve().parent == path.resolve():
+            raise TopicSelectionError('HISTORY_CONFIG_INVALID: select a specific absolute project directory')
+        if path.is_dir():
+            selected.append(path.resolve())
+    return list(dict.fromkeys(selected))
 
 
 def history(roots=None, include_index=True):
@@ -94,7 +96,9 @@ def history(roots=None, include_index=True):
     if roots is None and os.environ.get('VIDEO_DIRECTOR_INDEX_ONLY') == '1':
         indexed = load_records()
         if not indexed:
-            raise TopicSelectionError('HISTORY_INDEX_REQUIRED: refresh metadata index before isolated production')
+            path = index_path()
+            if not path.is_file() or (read(path).get('coverage') or {}).get('scan_completed') is not True:
+                raise TopicSelectionError('HISTORY_INDEX_REQUIRED: refresh metadata index before isolated production')
         return indexed
     records, visited = [], set()
     def visit(folder, depth=0):
@@ -182,7 +186,7 @@ def history(roots=None, include_index=True):
                 raise TopicSelectionError('HISTORY_DEPTH_LIMIT: explicitly register the deeper archive root ' + str(folder))
             return
         for child in folder.iterdir():
-            if not child.is_dir() or child.is_symlink() or child.name.casefold() in SKIP or (child.name.startswith('.') and 'archive' not in child.name.casefold()):
+            if not child.is_dir() or child.is_symlink() or child.is_junction() or child.name.casefold() in SKIP or (child.name.startswith('.') and 'archive' not in child.name.casefold()):
                 continue
             if folder.name.casefold() == 'outputs':
                 marker = any((child / n).is_file() for n in ('job_manifest.json', 'MASTER_EDIT_PLAN.json', 'source_manifest.json', 'PROJECT_BRIEF.md')) or bool(delivery_metadata(child))
@@ -199,7 +203,7 @@ def history(roots=None, include_index=True):
                 continue  # The actual Director jobs root is supplied separately.
             if child.name == 'work':
                 for archived in child.iterdir():
-                    if archived.is_dir() and any(s in archived.name.casefold() for s in ('archive', 'restore', '归档')):
+                    if archived.is_dir() and not archived.is_symlink() and not archived.is_junction() and any(s in archived.name.casefold() for s in ('archive', 'restore', '归档')):
                         visit(archived, depth + 1)
                 continue
             visit(child, depth + 1)
@@ -212,9 +216,10 @@ def history(roots=None, include_index=True):
 def refresh_index():
     roots = default_roots()
     records = history(roots=roots, include_index=False)
+    legacy = _registered_legacy_roots(_history_config()[0])
     return save_index(records, {'roots': [str(p) for p in roots],
-                               'legacy_outputs': len(legacy_output_roots()), 'scan_completed': True,
-                               'legacy_locations': [{'logical': str(p), 'resolved': str(p.resolve())} for p in legacy_output_roots()],
+                               'legacy_outputs': len(legacy), 'scan_completed': True,
+                               'legacy_locations': [{'logical': str(p), 'resolved': str(p.resolve())} for p in legacy],
                                'media_decoded': False, 'missing_files_do_not_erase_completion': True})
 
 

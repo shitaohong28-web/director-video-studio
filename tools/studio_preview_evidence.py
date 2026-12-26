@@ -1,0 +1,184 @@
+"""Read-only, hash-bound material preview review. Never register a REVIEW master."""
+from __future__ import annotations
+
+import json
+import os
+from fractions import Fraction as F
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+for name in ("tools", "modules/video-director-agent", "modules/video-reviewer-agent"):
+    sys.path.insert(0, str(ROOT / name))
+
+
+def attachments(movie):
+    path = Path(movie).absolute()
+    folder = path.parent.parent
+    if path.name != "preview.mp4" or path.parent.name != "material-preview":
+        raise ValueError("请选择导入目录下的 material-preview/preview.mp4。")
+    paths = [path.with_suffix(".srt"), path.parent / "report.json",
+             folder / "draft_plan.json", folder / "imported_research.json"]
+    if any(not p.is_file() or p != p.resolve() or p.is_symlink() for p in [path, *paths]):
+        raise ValueError("草稿、登记的转录或素材预览不完整。")
+    return paths
+
+
+def validate_measurements(measured, runs, count, fps):
+    from studio_material_preview import pcm_windows
+    from t19_content_sync import summarize_segment_sync_evidence
+    import math
+    picture = measured["picture"]
+    audio = measured["audio"]
+    if (measured["fps_rational"] != str(fps) or picture.get("fps") != str(fps)
+            or picture.get("total_frames") != count or picture.get("compared_primary_frames") != count
+            or picture.get("status") != "PASS"):
+        raise ValueError("画面检测或帧率与预览不符。")
+    expected = pcm_windows(runs, fps)
+    windows = audio["windows"]
+    if not isinstance(windows,list) or not expected or len(windows)!=len(expected):
+        raise ValueError("缺少预览声音检测窗口。")
+    for row, target in zip(windows,expected):
+        if (any(row.get(k)!=v or isinstance(row.get(k),bool) for k,v in target.items())
+                or any(row.get(k) is not None and (type(row[k]) not in (int,float)
+                                                    or not math.isfinite(row[k])) for k in ("lag_ms","corr"))):
+            raise ValueError("声音窗口与原片映射不一致。")
+    summary = summarize_segment_sync_evidence(audio_check={"windows":windows})
+    if (audio != dict(summary, windows=windows) or summary["audio_event_sync"]["status"] == "FAIL"):
+        raise ValueError("声音证据不一致或检测失败。")
+    return summary["audio_event_sync"]["status"]
+
+
+def bound_inputs(source, movie):
+    from media import read, sha
+    from studio_material_preview import captions, timeline
+    import plan_drafter
+    import video_workflow as wf
+
+    sub, report, draft, transcript = attachments(movie)
+    data, plan, script = read(report), read(draft), read(transcript)
+    meta = script["meta"]
+    measured = data["measurements"]
+    origin, candidate = sha(source), sha(movie)
+    if (data.get("kind") != "material_preview" or data.get("status") != "HUMAN_REVIEW_REQUIRED"
+            or data.get("final") is not False or data.get("human_approval") is not False
+            or not (origin == data.get("source_sha256") == plan.get("source_hash")
+                    == measured["source_clock"]["sha256"])
+            or not (candidate == data.get("video_sha256") == measured["preview_clock"]["sha256"])
+            or Path(plan["source"]).resolve() != source or Path(meta["imported_media"]).resolve() != source
+            or meta["source_url"] != "local://sha256/" + origin
+            or meta.get("timing_basis") != "transcript" or meta.get("origin") != "local_user_import"
+            or data["draft_sha256"] != sha(draft) or plan["research_hash"] != sha(transcript)
+            or data["srt_sha256"] != sha(sub) or wf.validate_plan(plan)):
+        raise ValueError("预览或其原片、字幕、转录、草稿已变化，请勿沿用旧审片任务。")
+    fps = F(plan["chunk_cache"]["render_settings"]["fps_rational"])
+    runs, count = timeline(plan, fps)
+    if (data["runs"] != runs or measured["frame_count"] != count or measured["full_decode"] is not True
+            or measured["picture"]["status"] != "PASS"
+            or measured["preview_clock"]["frame_count"] != count
+            or measured["source_clock"]["grid"]["status"] != "PASS"
+            or measured["preview_clock"]["grid"]["status"] != "PASS"
+            or sub.read_text("utf-8-sig") != captions(plan, count / fps)):
+        raise ValueError("预览时间轴或字幕内容与草稿不符。")
+    audio_status = validate_measurements(measured, runs, count, fps)
+    # The registered timed transcript is an input. It is not a fresh ASR measurement.
+    rows = plan_drafter._normalize_transcript_rows(script)
+    words = plan_drafter._lexical_words(script)
+    windows = measured["audio"]["windows"]
+    anchors, edges = [], []
+    for run in runs:
+        for side, point in (("in", run["in_frame"]), ("out", run["out_frame"])):
+            pos = run["program_frame"] + (point - run["in_frame"])
+            source_at = float(point / fps)
+            program_at = float(pos / fps)
+            edges.append(program_at)
+            indices = [i for i, row in enumerate(rows) if
+                       row["start"] < source_at + 2.5 and row["end"] > source_at - 2.5]
+            excerpts = [{"source_start": float(rows[i]["start"]), "source_end": float(rows[i]["end"]),
+                         "text_excerpt": rows[i]["text"][:128]} for i in indices[:5]]
+            anchors.append({"side": side, "source_sec": source_at,
+                            "program_sec": program_at, "registered_transcript": excerpts})
+    def limited(items, n):
+        return items if len(items) <= n else [items[round(i * (len(items)-1) / (n-1))] for i in range(n)]
+    # Minimise the handoff. No paths, complete transcript, option names, scores or author notes.
+    facts = {"kind": "REGISTERED_MATERIAL_PREVIEW", "candidate_sha256": candidate,
+             "draft_sha256": data["draft_sha256"], "source_sha256": origin,
+             "transcript_sha256": plan["research_hash"], "preview_report_sha256": sha(report),
+             "source_rows": len(rows), "timed_words_in_input": len(words),
+             "source_context": limited(anchors, 20), "run_count": len(runs),
+             "program_boundaries": limited(sorted(set(edges)), 14),
+             "measured_frames": int(measured["picture"].get("compared_primary_frames", 0)),
+             "audio_event_status": audio_status,
+             "pcm_windows": [{key: float(row[key]) if row.get(key) is not None else None
+                              for key in ("source_in", "program_in", "duration", "lag_ms", "corr")}
+                             for row in limited(windows, 30)],
+             "scope": "Registered transcript excerpts, not a fresh source ASR, listening or approval. "
+                      "Frame measurements refer to the upper area only. Unmeasured sync remains unknown."}
+    # A draft has no program_in_sec. Project only exact, forward, unit-rate runs.
+    # Never hand review_segments() a draft or include the editor's creative notes.
+    projection = {"segments": [
+        {"id": f"run-{i+1}", "decision": "KEEP", "program_in_sec": float(row["program_frame"] / fps),
+         "target_sec": float((row["out_frame"] - row["in_frame"]) / fps),
+         "spec": {"in_sec": float(row["in_frame"] / fps), "out_sec": float(row["out_frame"] / fps)}}
+        for i, row in enumerate(runs)]}
+    return projection, facts
+
+
+def caption_summary(cues, boundaries):
+    """Supply neutral text around joins plus whole-program statistics, not a source transcript."""
+    from subtitle_guard import display_units
+    lengths, rapid, short, nearby = [], 0, 0, []
+    for i, cue in enumerate(cues):
+        length = float(cue["end"]) - float(cue["start"])
+        if length <= 0:
+            raise ValueError("Invalid subtitle duration")
+        text = str(cue.get("text") or "")
+        lengths.append(length)
+        short += int(length < 1.0)
+        rapid += int(display_units("".join(text.split())) / length > 10)
+        distance = min((min(abs(cue[k]-at) for k in ("start", "end")) for at in boundaries), default=1e9)
+        if distance < 2.5 or length < .8:
+            nearby.append((distance, i))
+    sample = sorted(i for _, i in sorted(nearby)[:min(28, len(cues)//2)])
+    return {"total_measured_cues": len(cues), "under_one_second": short, "over_10_display_units_per_second": rapid,
+            "minimum_sec": round(min(lengths), 3) if lengths else None,
+            "additional_excerpt_cues": [{"id": str(cues[i]["id"]), "start": cues[i]["start"],
+                                         "end": cues[i]["end"], "text": cues[i]["text"][:128]} for i in sample],
+            "limits": "All cue times measured locally. Samples near joins and brief cues only. No listening."}
+
+
+def main():
+    import media_policy
+    media_policy.require_isolated()
+    import media
+    import reviewer
+    import workflow_orchestrator as flow
+
+    root = Path(os.environ["VIDEO_STUDIO_OUTPUT_ROOT"]).resolve()
+    movie, original = (Path(os.environ[k]).resolve() for k in ("VIDEO_PREVIEW_FILE", "VIDEO_PREVIEW_ORIGINAL"))
+    thread = os.environ.get("CODEX_THREAD_ID", "")
+    if not thread:
+        raise ValueError("请在原生 Codex Director 会话中发起独立审片。")
+    folder = root / "reviewer-jobs/pilot"
+    base = folder / "round-00/evidence"
+    sub = movie.with_suffix(".srt")
+    packet = media.prepare(movie, base, subtitles=sub, material_source=original)
+    reviewer.start(movie, folder, package=base / "package.json",
+                   director_runtime={"agent_id": "/root", "thread_id": thread})
+    state = media.read(folder / "workflow.json")
+    if not state["pilot"] or state["allow_revisions"] or state.get("director_job"):
+        raise ValueError("必须是独立的只读预览审片。")
+    identity = packet["identity"]
+    media.write(root / "handoff.json", {"kind": "UNAPPROVED_MATERIAL_PREVIEW", "scope": "PILOT_ONLY",
+                "folder": str(folder), "media": str(movie), "media_sha256": identity["media_sha256"],
+                "plan_sha256": identity["plan_sha256"]})
+    result = flow.advance(folder)
+    if not result.get("task") or not result["task"].get("requires_fresh_context"):
+        raise ValueError("未生成独立审片任务，请检查工作流状态。")
+    print(json.dumps({"status": "PILOT_TASK_READY", "workflow": str(folder),
+                      "task_id": result["task"]["task_id"], "human_approval": False,
+                      "independent_review_completed": False}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

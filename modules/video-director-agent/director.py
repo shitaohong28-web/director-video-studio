@@ -701,7 +701,10 @@ class Director:
             raise DirectorError(f"{label} 失败 ({process.returncode}): {process.stderr[-1800:]}")
         return process.stdout
 
-    def validate(self, plan):
+    def validate(self, plan, *, material_preview=False):
+        draft_only = (plan.get("draft_provenance") or {}).get("material_preview_only") is True
+        if draft_only != material_preview or (material_preview and self.m.get("studio_task")):
+            raise DirectorError("MATERIAL_PREVIEW_ONLY: 原声预览不能作为已完成导演审阅的制作计划")
         if self.m.get("studio_task"):
             from studio_assets import validate_asset_plan
             return validate_asset_plan(self, plan)
@@ -727,16 +730,25 @@ class Director:
         if Path(plan.get("source", "")).absolute() != Path(source["media_path"]).absolute():
             raise DirectorError("Plan 的实际源路径与登记不一致")
         story = plan.get("story", {})
-        if not all(story.get(k) for k in ("one_big_question", "one_big_answer", "full_source_understood")):
+        if (not all(story.get(k) for k in ("one_big_question", "one_big_answer"))
+                or (not material_preview and not story.get("full_source_understood"))):
             raise DirectorError("Plan 缺叙事主轴或完整原片理解依据")
+        if material_preview and (story.get("full_source_understood") is not False
+                or plan["draft_provenance"].get("human_review_required") is not True
+                or not plan.get("structural_options")
+                or read(research_run_path).get("meta",{}).get("origin") != "local_user_import"):
+            raise DirectorError("MATERIAL_PREVIEW_ONLY: 仅限登记的未审本地访谈草稿")
         cursor = Fraction(0)
         source_duration = p0.parse_rational(source["probe"]["duration"])
         if plan.get("structural_options") and (plan.get("workflow") or {}).get("content_profile") != "interview":
             raise DirectorError("INTERVIEW_PROFILE_REQUIRED: 双结构访谈须使用访谈审片流程")
+        quote_rows = None
+        research_doc = read(research_run_path)
         if plan.get("structural_options") and source.get("timebase", {}).get("kind") != "browser_capture":
             import plan_drafter
             try:
                 plan_drafter.check_speech_cuts(self.job, plan)
+                quote_rows = plan_drafter.quote_evidence(self.job, source, research_doc, plan)
             except plan_drafter.PlanDraftError as exc:
                 raise DirectorError(str(exc)) from exc
         previous_end = None
@@ -750,7 +762,7 @@ class Director:
                 raise DirectorError("输出时间轴不连续")
             if not segment.get("original_quote") or not segment.get("purpose") or not segment.get("semantic_basis"):
                 raise DirectorError("KEEP 必须有原话、用途及语义依据")
-            research_rows=read(self.job/"research/run.json")["transcript"]["segments"]
+            research_rows=research_doc["transcript"]["segments"]
             if source.get("timebase", {}).get("kind") == "browser_capture":
                 # Editing/subtitle times are local captured-media times. Do not
                 # pretend that a short recording begins at URL time zero.
@@ -761,8 +773,10 @@ class Director:
                 if " ".join(str(segment["original_quote"]).split()) not in " ".join(url_text.split()):
                     raise DirectorError("采集原话与既有同源研究不一致")
                 research_rows = read(source["transcript_path"])
-            evidence_text=" ".join(str(row["text"]) for row in research_rows if start <= p0.parse_rational(row.get("start",row.get("seconds",0))) < end)
-            if not evidence_text and previous_end == start:
+            evidence_text = (quote_rows[segment["id"]] if quote_rows is not None else
+                             " ".join(str(row["text"]) for row in research_rows
+                                      if start <= p0.parse_rational(row.get("start",row.get("seconds",0))) < end))
+            if quote_rows is None and not evidence_text and previous_end == start:
                 evidence_text = " ".join(str(row["text"]) for row in research_rows
                     if "end" in row and p0.parse_rational(row.get("start", row.get("seconds", 0))) < start
                     < p0.parse_rational(row["end"]))
@@ -1220,6 +1234,89 @@ class Director:
         events = chunks.subtitle_document(job, plan)["events"]
         return sorted(events, key=lambda cue: cue["start"])
 
+    @staticmethod
+    def interview_qa_identity(job):
+        import interview_signals
+        import subtitle_guard
+        from t19_content_sync import SEGMENT_SYNC_VERSION
+        import editorial_auto_review
+        return dict(interview_screen_version=interview_signals.implementation(),
+                   editorial_engine_sha256=filehash(Path(editorial_auto_review.__file__)),
+                   segment_sync_version=SEGMENT_SYNC_VERSION,
+                   subtitle_audit_sha256=filehash(Path(subtitle_guard.__file__)),
+                   source_manifest_sha256=filehash(job / "source_manifest.json"),
+                   plan_file_sha256=filehash(job / p0.PLAN_NAME))
+
+    @staticmethod
+    def measure_interview(job, plan, report, cues, music_spans, previous_qa=None):
+        """Measure an exact local edition. No state or publication writes here."""
+        require_local_media_isolation()
+        import interview_signals
+        import subtitle_guard
+        from t19_content_sync import measure_job_segment_sync
+        import editorial_auto_review
+
+        job = Path(job).resolve()
+        media = revision_tx.require_local(job, "REVIEW_MASTER.mp4")
+        out = revision_tx.require_local(job, "qa/automated.json")
+        previous_qa = previous_qa or {}
+        info, checks = report["probe"], report["checks"]
+        if report["plan_hash"] != digest(plan) or report["review_sha256"] != filehash(media):
+            raise DirectorError("Interview QA edition changed")
+        current = subtitle_guard.audit_subtitles(job, plan)
+        report["subtitle_dialogue_audit"] = current
+        checks["subtitle_dialogue_errors"] = "FAIL" if current["error_count"] else "PASS"
+        if current["dialogue_audit"]["mix_audit"]["status"] == "UNKNOWN":
+            report["pending_human"].append("对白与伴奏相对响度缺少独立测量，需人工复听")
+        sync = measure_job_segment_sync(job, plan, report["review_sha256"])
+        report["segment_content_sync"] = sync
+        checks["segment_content_sync"] = sync["gate"]
+        report["automated_pass"] = all(v in {"PASS", "NOT_REQUIRED"} for v in checks.values())
+        report["music_only_spans"] = music_spans
+        keeps = list(p0.active_keep_segments(plan))
+        rate = Fraction(info["fps_rational"])
+        cuts = [{"frame": interview_signals._frames(s["program_in_sec"], rate),
+                 "cut_why": s.get("cut_why", s.get("purpose"))} for s in keeps[1:]]
+        result = interview_signals.screen(media, info, keeps, cues, report["review_sha256"],
+            cut_context=cuts, music_spans=music_spans,
+            broll_items=[e for e in plan.get("entities", []) if e["type"] == "BROLL"])
+        report["cut_continuity"] = result
+        frame_check = editorial_auto_review.measure_picture(
+            job, plan, media, info, report["review_sha256"], result["total_frames"])
+        report["frame_comparison"] = frame_check
+        checks["source_picture"] = frame_check["status"]
+        cut_audit_path = job / "qa/cut_audit.json"
+        cut_audit_doc = read(cut_audit_path) if cut_audit_path.is_file() else None
+        prev_auto_rev = None
+        # A missing issue can count as resolved only against the preceding
+        # registered report. An arbitrary file found in qa/ is not a baseline.
+        if (out.is_file() and previous_qa.get("output_hashes", {}).get(str(out)) == filehash(out)):
+            prev_doc = read(out)
+            recorded = prev_doc.get("auto_review", {})
+            if (recorded and recorded.get("engine_version") == editorial_auto_review.VERSION
+                    and prev_doc.get("plan_hash") == recorded.get("plan_hash")
+                    and prev_doc.get("review_sha256") == recorded.get("media_sha256")
+                    and recorded.get("source_sha256") == plan.get("source_hash")
+                    and (prev_doc["plan_hash"],prev_doc["review_sha256"]) != (report["plan_hash"],report["review_sha256"])):
+                prev_auto_rev = recorded
+        auto_rev = editorial_auto_review.build_auto_review_report(
+            job,
+            plan,
+            media_sha256=report["review_sha256"],
+            automated_qa=report,
+            cut_continuity_doc=result,
+            frame_comparison=frame_check,
+            subtitle_audit=report.get("subtitle_dialogue_audit"),
+            segment_sync=report.get("segment_content_sync"),
+            cut_audit=cut_audit_doc,
+            previous_report=prev_auto_rev,
+        )
+        report["auto_review"] = auto_rev
+        checks["editorial_review"] = ("PASS" if auto_rev["status"] in {"PASS", "REVIEW_ADVISORIES"}
+                                      else "FAIL" if auto_rev["status"] == "FAIL" else "UNKNOWN")
+        report["automated_pass"] = all(v in {"PASS","NOT_REQUIRED"} for v in checks.values())
+        return report
+
     def qa(self, final=False):
         require_local_media_isolation()
         self.mutable()
@@ -1231,16 +1328,12 @@ class Director:
         self.state("QA_CHECKING", "技术 QA 与听音/审美状态分开")
         key = {"review_sha256": filehash(media), "plan_hash": digest(plan), "scope": "complete_candidate", "qa_contract": CANDIDATE_QA_CONTRACT,
             "p0_contract": chunks.P0_CONTRACT_VERSION}
-        scan_edit = self.is_local_test() and (plan.get("workflow") or {}).get("content_profile") == "interview"
+        scan_edit = (plan.get("workflow") or {}).get("content_profile") == "interview"
+        previous_qa = self.m.get("stages", {}).get("qa") or {}
         if scan_edit:
             import interview_signals
-            import subtitle_guard
-            from t19_content_sync import measure_job_segment_sync, SEGMENT_SYNC_VERSION
-            key.update(interview_screen_version=interview_signals.implementation(),
-                       segment_sync_version=SEGMENT_SYNC_VERSION,
-                       subtitle_audit_sha256=filehash(Path(subtitle_guard.__file__)),
-                       source_manifest_sha256=filehash(self.job / "source_manifest.json"),
-                       plan_file_sha256=filehash(self.job / p0.PLAN_NAME))
+            import editorial_auto_review
+            key.update(self.interview_qa_identity(self.job))
         def execute():
             if managed_marker(self.job) and revision_tx.load(self.job):
                 checkpoint = revision_tx.publish(self.job, "qa")
@@ -1348,32 +1441,24 @@ class Director:
                       "pending_human":["完整连续观看", "感知音画同步", "剪口听音与节奏", "闪帧/跳切与视觉语义", "字幕大小位置断句/双语语义", "事实与许可"],
                       "automated_pass":all(s in {"PASS", "NOT_REQUIRED"} for s in checks.values()), "human_review":"PENDING"}
             if scan_edit:
-                current = subtitle_guard.audit_subtitles(self.job, plan)
-                report["subtitle_dialogue_audit"] = current
-                checks["subtitle_dialogue_errors"] = "FAIL" if current["error_count"] else "PASS"
-                if current["dialogue_audit"]["mix_audit"]["status"] == "UNKNOWN":
-                    report["pending_human"].append("对白与伴奏相对响度缺少独立测量，需人工复听")
-                sync = measure_job_segment_sync(self.job, plan, key["review_sha256"])
-                report["segment_content_sync"] = sync
-                checks["segment_content_sync"] = sync["gate"]
-                report["automated_pass"] = all(v in {"PASS", "NOT_REQUIRED"} for v in checks.values())
+                self.measure_interview(self.job, plan, report, cues, music_spans, previous_qa)
             out = self.job / "qa/automated.json"
             md = self.job / "qa_report.md"
             markdown = ("# REVIEW_MASTER QA\n\n" + "\n".join(f"- {k}: {v}" for k,v in checks.items()) +
                           "\n\n技术同步只检查时间戳/时长，不证明真人嘴形同步。\n\n待人工: " + "、".join(report["pending_human"]) +
                           "\n\n时间戳素材审核:\n" + "\n".join(f"- {float(p0.parse_rational(s['program_in_sec'])):.3f}s: {s['id']}；源 {float(p0.parse_rational(s['spec']['in_sec'])):.3f}–{float(p0.parse_rational(s['spec']['out_sec'])):.3f}s；{s['purpose']}" for s in p0.active_keep_segments(plan)))
             if scan_edit:
-                report["music_only_spans"] = music_spans
-                keeps = list(p0.active_keep_segments(plan))
-                rate = Fraction(info["fps_rational"])
-                cuts = [{"frame": interview_signals._frames(s["program_in_sec"], rate),
-                         "cut_why": s.get("cut_why", s.get("purpose"))} for s in keeps[1:]]
-                result = interview_signals.screen(media, info, keeps, cues, key["review_sha256"],
-                    cut_context=cuts, music_spans=music_spans,
-                    broll_items=[e for e in plan.get("entities", []) if e["type"] == "BROLL"])
-                report["cut_continuity"] = result
+                result = report["cut_continuity"]
+                frame_check = report["frame_comparison"]
+                auto_rev = report["auto_review"]
+                markdown += f"\n原片画面对照已覆盖 {frame_check.get('compared_primary_frames',0)}/{result['total_frames']} 帧。自动初检为 {auto_rev['status']}。\n"
+                if auto_rev["status"] == "REVIEW_ADVISORIES":
+                    report["pending_human"].append("复听审片建议列出的时间段，并检查字幕可读性")
                 markdown += "\n\n## 剪口与字幕连续性\n\n"
-                markdown += f"已检查 {result['total_frames']} 帧，发现 {len(result['findings'])} 处需复看片段。技术筛查不代替完整看听。\n"
+                markdown += f"已检查 {result['total_frames']} 帧，发现 {len(result['findings'])} 处需复看片段；自动审片聚合 {auto_rev['counts']['grouped_total']} 组（原始 {auto_rev['counts']['raw_total']} 条，FAIL={auto_rev['counts']['fail']}）。技术筛查不代替完整看听。\n"
+                if auto_rev.get("resolution_diff"):
+                    rd = auto_rev["resolution_diff"]
+                    markdown += f"\n返工对照中已解决 {rd['resolved_count']} 项，仍待处理 {rd['remaining_count']} 项，未复核 {rd['unverified_count']} 项，新增 {rd['new_count']} 项。\n"
                 for point in result["joins"]:
                     markdown += (f"\n- 第 {point['f']} 帧，前后镜头各有约 "
                                  f"{point['before_frames']} 帧和 {point['after_frames']} 帧。")
@@ -1397,6 +1482,8 @@ class Director:
                 path=revision_tx.require_local(self.job.resolve(),Path(row["path"]).relative_to(self.job).as_posix())
                 self.verify_qa_frame(path,report["probe"]["width"],report["probe"]["height"])
         result = self.stage("qa", key, execute, ["render"], pre_hit=verify_cached_frames)
+        if scan_edit and result.get("automated_pass"):
+            editorial_auto_review.verify_job_editorial_pass(self.job, result)
         if not result["automated_pass"]:
             self.m["next_action"] = {"kind":"DIRECTOR_LOCAL_REPAIR","failures":[k for k,v in result["checks"].items() if v not in {"PASS", "NOT_REQUIRED"}],"evidence":str(self.job/"qa/automated.json")}
             self.state("FAILED", "自动 QA 有真实失败/待验证项；按具体范围修复")
@@ -1637,6 +1724,9 @@ class Director:
                 raise DirectorError("Current approved candidate has no complete QA")
             require_candidate_qa_checks(qa.get("checks"),silent=self.m.get("studio_task",{}).get("brief",{}).get("audio_policy")=="intentional_silence")
             verify_qa_frame_bindings(self.job,qa)
+            if (read(self.job / p0.PLAN_NAME).get("workflow") or {}).get("content_profile") == "interview":
+                from editorial_auto_review import verify_job_editorial_pass
+                verify_job_editorial_pass(self.job, qa)
         else:
             qa = self.qa(final=True)
         if not qa["automated_pass"]:
@@ -2465,6 +2555,9 @@ class Director:
             self.m["next_action"] = action
             self.save()
             raise DirectorError(f"Delta QA 缺失或已过期，请先生成增量 QA ({action['phase']})")
+        if (qa_doc or {}).get("mode") == "delta" and state.get("dirty_scopes"):
+            from subtitle_recheck import measure
+            measure(self)
         gate = p0.command_stop_check(argparse.Namespace(project=str(self.job)))
         if not gate["stop"]:
             state = p0.load_state(self.job)
