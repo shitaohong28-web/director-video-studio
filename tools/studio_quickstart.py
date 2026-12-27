@@ -170,6 +170,18 @@ def run_doctor(config_path: Path | None = None) -> dict[str, Any]:
         "fix_steps": ["请自行确认许可并准备 whisper_runtime/bin/whisper-cli.exe 与 models/ggml-small.bin，实际转录须经隔离验证。"],
     }
 
+    if (cfg and cfg_path and cfg_path.name == "preview.json" and cfg_path.parent.parent.name == "sites"):
+        from studio_speech_runtime import state as speech_state
+        package = speech_state(cfg_path.parent)
+        asr_cap.update({
+            "portable_package": package,
+            "status": "NOT_TESTED" if package == "VERIFY_ON_USE" else "NOT_CONFIGURED",
+            "issues": [] if package == "VERIFY_ON_USE" else [
+                "便携语音文件需要修复。" if package == "REPAIR_REQUIRED" else "尚未选装本机语音识别。"],
+            "fix_steps": ["在 Studio.cmd 选装自动字幕。每次识别均需逐文件校验并隔离运行。",
+                          "如文件损坏，在窗口勾选修复并备份旧版，或使用独立 DVS_PORTABLE_ROOT 重新配置。"],
+        })
+
     required = ("tools/local-media-sandbox/launcher.py", "tools/local-media-sandbox/probe.py",
                 "modules/video-reviewer-agent/media_policy.py", "tools/node_appcontainer_transport.mjs")
     missing = [name for name in required if not (ROOT / name).is_file()]

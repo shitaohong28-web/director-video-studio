@@ -161,9 +161,13 @@ class PreviewPermit(unittest.TestCase):
         self.assertEqual(args[7:], ["--rights-basis=测试用文字依据", "--timebase-evidence=模拟时间码说明", "--preview"])
         folder = out / "material-preview"
         folder.mkdir()
+        import studio_material_preview as material
+        import studio_preview_audit as audit
+        import studio_preview_view as view
+        from test_r20_preview_audit import fixture_plan, fixture_report
         draft = out / "draft_plan.json"
-        put(draft, {"source_hash": digest(self.original), "draft_provenance": {"material_preview_only": True},
-                    "structural_options": {"selected_option_id": preview.OPTION["B"]}})
+        plan = fixture_plan(digest(self.original),preview.OPTION["B"])
+        put(draft,plan)
         data = {
             "status": "HUMAN_REVIEW_REQUIRED", "kind": "material_preview",
             "human_approval": False, "final": False, "source_sha256": digest(self.original),
@@ -173,10 +177,22 @@ class PreviewPermit(unittest.TestCase):
                                  ("subtitles", "preview.srt", "srt_sha256"),
                                  ("review_html", "review.html", "review_html_sha256")):
             path = folder / file
-            path.write_bytes(b"inert fixture")
-            data[key], data[field] = str(path), digest(path)
+            if key == "subtitles":
+                path.write_text(material.captions(plan,4), encoding="utf-8")
+            elif key == "video":
+                path.write_bytes(b"inert fixture")
+            data[key] = str(path)
+            if key != "review_html":
+                data[field] = digest(path)
         report = folder / "report.json"
-        put(report, {**data, "measurements": {"subtitle_mode": "burned"}})
+        record = fixture_report(plan,movie=data["video_sha256"],draft=data["draft_sha256"],srt=data["srt_sha256"])
+        record.update(data)
+        record["technical_review"] = audit.build(plan,record)
+        record["checklist"] = view.write_view(Path(data["review_html"]),plan,record)
+        data["review_html_sha256"] = record["review_html_sha256"] = digest(Path(data["review_html"]))
+        put(report, record)
+        data.update(preview_version=audit.VERSION,technical_review=audit.summary(record["technical_review"]),
+                    report_sha256=digest(report),picture="PASS",audio="PASS")
         probe = {"zero_payload_tcp_probe_error": 10013}
         return 0, {
             "status": "PASS", "acl_cleanup": "REVOKED", "mode": "ZERO_CAPABILITY_COMMAND",
@@ -214,6 +230,10 @@ class PreviewPermit(unittest.TestCase):
             self.assertEqual(value["acl_cleanup"], "REVOKED")
             self.assertTrue(value["human_review_required"])
             self.assertEqual(value["native_reviewer"], "NOT_RUN")
+            self.assertEqual(value["technical_review"]["status"],"PASS")
+            self.assertEqual(value["technical_review"]["picture_frames"],100)
+            self.assertEqual(value["technical_review"]["audio_seconds"],4)
+            self.assertNotIn("issues",value["technical_review"])
             self.assertFalse(value["human_approval"] or value["final"] or value["review_master_rendered"])
             self.assertEqual(set(value["outputs"]), {"video", "subtitles", "review_html", "report", "draft", "compare_html"})
             for relative in value["outputs"].values():
@@ -223,7 +243,8 @@ class PreviewPermit(unittest.TestCase):
             self.assertEqual(runner.call_count, 2)
 
     def test_failed_or_changed_receipts_never_become_a_preview(self):
-        for failure in ("changed", "import", "cleanup", "parent", "final", "path", "tamper", "command"):
+        for failure in ("changed", "import", "cleanup", "parent", "final", "path", "tamper", "command",
+                        "no_measurements", "false_picture", "summary", "wrong_digest", "lost_caption", "new_subtitle"):
             def simulate(script, args, run):
                 code, result = self._fixture(script, args, run)
                 if script == agent.QUICKSTART:
@@ -243,6 +264,26 @@ class PreviewPermit(unittest.TestCase):
                     data["video"] = str(self.original)
                 elif failure == "tamper":
                     Path(data["review_html"]).write_bytes(b"altered")
+                elif failure == "summary":
+                    data["technical_review"]["audio_seconds"]=498
+                elif failure == "wrong_digest":
+                    data["report_sha256"]="b"*64
+                elif failure in ("no_measurements","false_picture","lost_caption","new_subtitle"):
+                    path=Path(data["report"])
+                    report=json.loads(path.read_bytes())
+                    if failure=="no_measurements":
+                        report["measurements"]={"subtitle_mode":"burned"}
+                    elif failure=="false_picture":
+                        report["measurements"]["picture"]["findings"]=[{"code":"SINGLE_FRAME_RETURN"}]
+                    elif failure=="lost_caption":
+                        report["measurements"]["caption_pixels"]["samples"].clear()
+                    else:
+                        altered=Path(data["subtitles"])
+                        altered.write_bytes(b"unrelated text")
+                        data["srt_sha256"]=report["srt_sha256"]=digest(altered)
+                        report["technical_review"]["srt_sha256"]=digest(altered)
+                    put(path,report)
+                    data["report_sha256"]=digest(path)
                 elif failure == "command":
                     return 1, result
                 return code, result

@@ -56,10 +56,10 @@ CATALOG = [
         "topic": {**TEXT, "description": "可选的剪辑主题。"},
         "option": OPTION,
     }, "transcript"),
-    _tool("studio_summary", "只读复查指定运行的 A/B 时长和初检摘要，不返回转录原文。", {
-        "run_id": {"type": "string", "pattern": RUN_PATTERN, "description": "前次 demo 或 plan 返回的 run_id。"}
+    _tool("studio_summary", "只读复查演示、文字方案或已验证试剪的摘要。不会重做试剪或回传原文。同一连接完成检查后另存本地调用回执。", {
+        "run_id": {"type": "string", "pattern": RUN_PATTERN, "description": "前次 demo、plan 或 preview 返回的 run_id。"}
     }, "run_id"),
-    _tool("studio_preview", "仅凭操作者在独立终端签发的一次性许可，在本机试剪原文字幕预览。请勿代签、重试或发布。", {
+    _tool("studio_preview", "仅凭本人在本机窗口或独立终端签发的一次性许可试剪。先查 studio_status，成功后用 studio_summary 复查。请勿代签、重试或发布。", {
         "permit_id": {"type": "string", "pattern": PERMIT_PATTERN, "description": "操作者明确提供的单次试剪许可。"}
     }, "permit_id"),
 ]
@@ -319,6 +319,11 @@ def _summary(root, run_id):
 
     try:
         _plain(run, directory=True)
+        from studio_agent_preview import PREVIEW_RECEIPT, preview_summary
+        if os.path.lexists(run / "preview") or os.path.lexists(run / PREVIEW_RECEIPT):
+            if os.path.lexists(out):
+                _invalid()
+            return preview_summary(root, run)
         _plain(out, directory=True)
         result = {"run_id": run_id, "run_dir": run.relative_to(root).as_posix(), **GATES}
         if os.path.lexists(out / "DUAL_OPTIONS_COMPARE.json"):
@@ -354,7 +359,7 @@ def _summary(root, run_id):
         result["outputs"] = {k: (out / name).relative_to(root).as_posix() for k, name in files.items()}
         return result
     except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError):
-        raise Refused("SUMMARY_UNAVAILABLE", "找不到完整的普通任务文件，请核对 run_id 与工作区。") from None
+        raise Refused("SUMMARY_UNAVAILABLE", "任务文件或试剪凭据缺失、已变更或无法核对。请检查编号和工作区，不要重复试剪。") from None
 
 
 def dispatch(name, args, workspace):
@@ -367,8 +372,10 @@ def dispatch(name, args, workspace):
                 "tools/studio_quickstart.py", "tools/plan_drafter.py", "tools/studio-ui/index.html",
                 "tools/video_workflow.py", "tools/subtitle_guard.py", "tools/studio-ui/app.js",
                 "tools/studio-ui/styles.css", "tools/studio_options_view.py", "tools/studio_clients.py",
+                "tools/studio_client_check.py", "tools/studio_connect.py",
                 "tools/studio_agent_preview.py", "tools/studio_local.py", "tools/studio_interview_draft.py",
-                "tools/studio_material_preview.py", "tools/local-media-sandbox/launcher.py",
+                "tools/studio_material_preview.py", "tools/studio_preview_audit.py",
+                "tools/studio_preview_view.py", "tools/local-media-sandbox/launcher.py",
                 "modules/video-reviewer-agent/reviewer.py", "tools/export_studio.py",
                 "tools/local-media-sandbox/probe.py", "tools/studio_desktop.py",
                 "modules/video-director-agent/director.py", "profiles/default.json"))
@@ -399,6 +406,7 @@ class Server:
         self.workspace = workspace
         self.version = None
         self.ready = False
+        self.receipts = None
 
     def handle(self, request):
         if (not isinstance(request, dict) or request.get("jsonrpc") != "2.0"
@@ -432,6 +440,12 @@ class Server:
                     or not isinstance(params.get("capabilities", {}), dict)):
                 return _error(ident, -32602, "Invalid initialize parameters")
             self.version = proposed if proposed in VERSIONS else VERSIONS[0]
+            try:
+                from studio_client_check import SessionReceipt
+                self.receipts = SessionReceipt(self.workspace, params.get("clientInfo", {}).get("name"),
+                                               self.version)
+            except ImportError:
+                pass  # Incomplete installs must still answer studio_status.
             return success({"protocolVersion": self.version, "capabilities": {"tools": {"listChanged": False}},
                             "serverInfo": {"name": "video-director-studio", "version": "1.0.0"}})
         if not self.ready:
@@ -445,6 +459,9 @@ class Server:
             if not isinstance(name, str) or name not in SCHEMAS or params.keys() - {"_meta", "name", "arguments"}:
                 return _error(ident, -32602, "Unknown tool or invalid parameters")
             value = dispatch(name, params.get("arguments", {}), self.workspace)
+            if self.receipts is not None:
+                # Optional local evidence never changes a tool's reply or grants any permission.
+                self.receipts.observe(name, value)
             result = {"content": [{"type": "text", "text": _encode(value)}], "isError": "error" in value}
             if self.version in VERSIONS[:2]:
                 result["structuredContent"] = value

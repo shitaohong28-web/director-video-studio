@@ -4,16 +4,18 @@
 
 ## 便携环境
 
-先检查来源、脚本以及[依赖清单和校验值](tools/portable-lock.json)。普通用户完整解压后双击 `Studio.cmd`，选择下载文字工具、下载试剪工具或从本机 ZIP 配置。只打开窗口不会请求下载。备用控制台 `Setup.cmd` 中，1 配置试剪，2 只配文字，3 选择两个原始 ZIP 所在的目录，0 取消。没有自动安装付费插件、模型、外部客户端或完整审片环境。
+Windows x64 上完整解压后双击 `Studio.cmd`。打开窗口不会下载。先核对[基础组件](tools/portable-lock.json)和[语音组件](tools/speech-lock.json)的来源、版本及校验值。控制台 `Setup.cmd` 的 1 配置试剪，2 只配文字，3 选择试剪用的两个 ZIP，4 下载试剪及语音组件，5 从本机指定全部四个文件，0 取消。语音组件单独选装。无需付费插件、API 密钥或在线模型账号。
 
 | 组件 | 固定安装包 | 用途 |
 | --- | --- | --- |
 | [Python 3.14.11 嵌入版](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip) | `python-3.14.11-embed-amd64.zip` | 文字规划、本机 Agent 工具、试剪入口 |
 | [Gyan FFmpeg 9.0.2 essentials](https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.2-essentials_build.zip) 或[同版镜像](https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip) | `ffmpeg-9.0.2-essentials_build.zip` | 试剪用 ffmpeg、ffprobe 和随附许可 |
+| [whisper.cpp v1.9.2](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2) | `whisper-bin-x64.zip` | 选装，在本机 CPU 识别原声 |
+| [多语言 small 模型](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small.bin) | `ggml-small.bin` | 选装，约 465 MiB |
 
-完整下载合计约 122 MiB。另留足解压、暂存和视频输出空间。程序按清单核对 ZIP 大小、SHA-256 和解压后的文件。校验只确认和清单相同，不证明发布者签名。使用前请核对 [Python 许可](https://docs.python.org/3/license.html)、[FFmpeg 许可说明](https://ffmpeg.org/legal.html) 和所选构建附带的许可。若自行搬运软件包，请确认符合相应分发条件。
+试剪基础环境合计约 122 MiB。另留足解压、暂存和视频输出空间。程序按清单核对 ZIP 大小、SHA-256 和解压后的文件。校验只确认和清单相同，不证明发布者签名。使用前请核对 [Python 许可](https://docs.python.org/3/license.html)、[FFmpeg 许可说明](https://ffmpeg.org/legal.html) 和所选构建附带的许可。若自行搬运软件包，请确认符合相应分发条件。
 
-**断网安装**　在可联网的电脑上获取上表中原名 ZIP，放到一个本机文件夹，不要提前解压。在窗口中点击「从本机 ZIP 配置」，选择该文件夹即可。下面的独立命令是可选方式。仅 `-Download` 允许取回缺失安装包。离线目录只有 Python 时，最后一行改用 `-Mode Text`。
+**断网安装**　在可联网的电脑上获取前两项原名 ZIP，放到一个本机文件夹，不要提前解压。在窗口中点击「从本机 ZIP 配置」，选择该文件夹即可。下面的独立命令是可选方式。仅 `-Download` 允许取回缺失安装包。离线目录只有 Python 时，最后一行改用 `-Mode Text`。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\prepare-studio.ps1 -Mode Preview -DryRun
@@ -39,6 +41,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable 
 - `archives` 保存下载缓存。相同根目录下的多份源码可复用工具。每个源码路径分别使用 `sites` 内的独立配置和工作区。文字环境可直接补装试剪工具。移动源码后重新配置，先备份原工作区，并按[客户端恢复步骤](AGENT_CLIENTS.md#出错和恢复)核对旧的绝对路径。
 - 网络中断时保留 `.part`，用同一安装选项重试。缓存损坏、文件冲突或 `REPAIR_REQUIRED` 时，保留现有文件和任务，先核对缺失项目。缺少完整媒体目录可从缓存重新配置。已有工具损坏时换一个新根目录，避免手动混合两套组件。使用中的安装锁应等待前一次安装结束。
 - 移除前先关闭工作室和对应客户端，撤销相应连接。备份 `sites` 下的稿件、工作记录、试剪和个人配置。多个源码目录可能共用同一份运行时，确认没有其他工程依赖后再移除独立的工具与缓存目录。此过程不需要修改系统 PATH。
+
+## 从音视频识别对白
+
+有字幕可跳过。无字幕时，在窗口点「选装自动字幕」。首次需约 595 MiB 下载量。也可在可联网的电脑上按清单获取三个 ZIP 和模型原文件，保持四个原名放在同一个目录，在新电脑选「从离线包配置」。请核对[程序许可](https://github.com/ggml-org/whisper.cpp/blob/v1.9.2/LICENSE)和[模型说明](https://huggingface.co/ggerganov/whisper.cpp)。程序和模型都不包含在源码包里。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\prepare-studio.ps1 -Mode Speech -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File .\prepare-studio.ps1 -Mode Speech -Download
+```
+
+断网时将最后的 `-Download` 换成 `-Cache $cache`。有同版运行时也可以用 `-Mode Speech -Cache $cache -SpeechFrom $whisper`。此时缓存中只要两个基础 ZIP，`$whisper` 指向包含 `bin` 和 `models` 的本机目录。只复制校验清单中的文件。重装会优先验用已有工具。程序或模型损坏时，先结束所有转录，勾选「修复并备份旧版」，选择下载或离线包并确认。命令行加 `-RepairSpeech`。先完整校验新组件，再将损坏目录保留为同级 `.backup-*`。缓存本身损坏时请另备完整离线包。旧稿与新稿分开保存。
+
+**有权使用原片时**，从「访谈选段」选择识别，或在终端手工运行下面的命令。请先确认可在本机处理这份录音。自动识别不授予任何试剪许可。
+
+```powershell
+$movie = (Read-Host '请输入本机音视频绝对路径').Trim().Trim([char]34)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable transcribe --media $movie --language auto --confirm-local
+```
+
+- 支持 MP4、MOV、M4V、MKV、WebM、WAV、MP3、M4A、FLAC，需可解码的单一音轨与有效时间轴。每次最多三小时、4096 组、1 MiB。长稿可按自然段分开。普通话可指定 `zh`，英语用 `en`。不会生成译文。自动识别不能判定说话人身份或事实是否正确。
+- 核对 `TRANSCRIPT_READY` 与 `acl_cleanup=REVOKED`。缓存由原片内容、语言、模型、工具和识别逻辑共同决定。用 `--refresh` 另建新稿。识别结束只保留字幕和诊断。异常终止后请核实 `sites` 下本次 `transcripts` 目录。识别稿及网页含原文，请私下保管。
+- `listen` 指向本机校对页，选同一份文件可点击时间复听。超过 96 MiB 或浏览器无法计算摘要时，只能按大小初筛，请人工确认原片。无法在浏览器播放时用本机播放器复核。下载修订稿后，回窗口导入新 SRT。原稿在 `archive`，交给助手的收件箱文件名在 `source_name`。
+- `VERIFY_ON_USE` 只表示目录和模型大小已初查，`NOT_TESTED` 表示尚未以本次操作验证转录。正式识别前逐文件核对。无音轨、静音、多音轨、越界时间码或隔离失败时停止。需要多轨素材时，请先另存单一对白轨的副本。
+- 语音程序、模型和转录在本地使用。工作室启动脚本不会把素材上传。外部助手可能会将文本或工具结果发给模型，请先确认授权。没有受支持的 Windows 隔离环境时，请用已有 SRT 或 JSON 做文字选段。
 
 ## 先验证离线功能
 

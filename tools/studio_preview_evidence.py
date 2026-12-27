@@ -24,22 +24,36 @@ def attachments(movie):
     return paths
 
 
-def validate_measurements(measured, runs, count, fps):
+def validate_measurements(measured, runs, count, fps, *, strict=False):
     from studio_material_preview import pcm_windows
     from t19_content_sync import summarize_segment_sync_evidence
     import math
     picture = measured["picture"]
     audio = measured["audio"]
-    if (measured["fps_rational"] != str(fps) or picture.get("fps") != str(fps)
-            or picture.get("total_frames") != count or picture.get("compared_primary_frames") != count
+    if measured["fps_rational"] != str(fps) or picture.get("findings"):
+        raise ValueError("画面对照存在异常或预览帧率不符。")
+    if strict and picture.get("status") == "UNKNOWN":
+        # The engine emits an explicit reason, never a partial PASS.
+        if (not picture.get("reason") or picture.get("compared_primary_frames", 0) != 0
+                or picture.get("findings") != []):
+            raise ValueError("画面未测原因或范围不明。")
+    elif (picture.get("fps") != str(fps) or type(picture.get("total_frames")) is not int
+            or type(picture.get("compared_primary_frames")) is not int
+            or picture["total_frames"] != count or picture["compared_primary_frames"] != count
             or picture.get("status") != "PASS"):
         raise ValueError("画面检测或帧率与预览不符。")
+    elif strict and (picture.get("schema_version") != 1 or picture.get("findings") != []
+                     or picture.get("excluded_overlay_frames") != 0
+                     or type(picture.get("top_max_mae")) not in (int,float)
+                     or not 0 <= picture["top_max_mae"] <= 5):
+        raise ValueError("缺少可信的预览画面对照结果。")
     expected = pcm_windows(runs, fps)
     windows = audio["windows"]
     if not isinstance(windows,list) or not expected or len(windows)!=len(expected):
         raise ValueError("缺少预览声音检测窗口。")
     for row, target in zip(windows,expected):
         if (any(row.get(k)!=v or isinstance(row.get(k),bool) for k,v in target.items())
+                or (strict and not {"lag_ms","corr"} <= row.keys())
                 or any(row.get(k) is not None and (type(row[k]) not in (int,float)
                                                     or not math.isfinite(row[k])) for k in ("lag_ms","corr"))):
             raise ValueError("声音窗口与原片映射不一致。")
@@ -80,10 +94,17 @@ def bound_inputs(source, movie):
             or measured["preview_clock"]["grid"]["status"] != "PASS"
             or sub.read_text("utf-8-sig") != captions(plan, count / fps)):
         raise ValueError("预览时间轴或字幕内容与草稿不符。")
-    verify_join_scan(measured.get("join_scan"), runs, fps, count)
-    from studio_material_preview import verify_preview_pixels
-    verify_preview_pixels(measured, plan, candidate, fps, count)
-    audio_status = validate_measurements(measured, runs, count, fps)
+    if ("preview_version" in data or "technical_review" in data
+            or any(k in measured for k in ("frame_trace", "audio_trace", "identity"))):
+        from studio_preview_audit import verify
+        verify(plan,data)
+        audio_status = measured["audio"]["audio_event_sync"]["status"]
+    else:
+        # R19 is read-only. No new screening claims may be inferred from old observations.
+        verify_join_scan(measured.get("join_scan"), runs, fps, count)
+        from studio_material_preview import verify_preview_pixels
+        verify_preview_pixels(measured, plan, candidate, fps, count)
+        audio_status = validate_measurements(measured, runs, count, fps)
     # The registered timed transcript is an input. It is not a fresh ASR measurement.
     rows = plan_drafter._normalize_transcript_rows(script)
     words = plan_drafter._lexical_words(script)
@@ -117,7 +138,7 @@ def bound_inputs(source, movie):
                              for row in limited(windows, 30)],
              "scope": "Registered transcript excerpts, not a fresh source ASR, listening or approval. "
                       "Frame measurements refer to the upper area only. Unmeasured sync remains unknown."}
-    # A draft has no program_in_sec. Project only exact, forward, unit-rate runs.
+    # Project exact, forward, unit-rate runs without private draft annotations.
     # Never hand review_segments() a draft or include the editor's creative notes.
     projection = {"segments": [
         {"id": f"run-{i+1}", "decision": "KEEP", "program_in_sec": float(row["program_frame"] / fps),

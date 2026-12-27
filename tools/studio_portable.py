@@ -103,6 +103,11 @@ def verify_bindings(config, site, media):
             raise ValueError(f'CONFIG_CONFLICT: kept existing {config.name} ({field}).')
 
 
+def speech_state(site):
+    from studio_speech_runtime import state
+    return state(site)
+
+
 def inspect_site(site):
     """Read-only startup check. No config writes, downloads, execution of client settings or media."""
     attention = []
@@ -110,7 +115,7 @@ def inspect_site(site):
         ensure_clients(site, preserved=attention, create=False)
     except (OSError, ValueError, agent.Refused):
         attention = ['CLIENT_PATH_UNAVAILABLE']
-    result = {'client_attention': attention, 'preview_ready': False, 'preview_check': 'NOT_INSTALLED'}
+    result = {'speech_check': speech_state(site), 'client_attention': attention, 'preview_ready': False, 'preview_check': 'NOT_INSTALLED'}
     config = site / 'preview.json'
     if not os.path.lexists(config):
         return result
@@ -132,7 +137,10 @@ def inspect_site(site):
     return result
 
 
-def setup(site, mode, media_root=None, archive=None):
+def setup(site, mode, media_root=None, archive=None, *, speech=False, speech_archive=None,
+          speech_model=None, speech_from=None, repair_speech=False):
+    if repair_speech and not speech:
+        raise ValueError("SPEECH_REPAIR_REQUIRES_SPEECH")
     if not site.is_absolute() or site == site.parent:
         raise ValueError('Use an absolute private site.')
     site = outside_source(site)
@@ -158,6 +166,12 @@ def setup(site, mode, media_root=None, archive=None):
     if (doctor['overall_status'] != 'READY_OFFLINE_DEMO' or (media and (
             preview != 'PREFLIGHT_REQUIRED' or doctor['capabilities']['appcontainer_sandbox']['status'] != 'NOT_TESTED'))):
         raise ValueError('CONFIG_CHECK_FAILED: inspect the local doctor report.')
+    speech_package = "NOT_REQUESTED"
+    if speech:
+        if mode != "preview":
+            raise ValueError("SPEECH_NEEDS_PREVIEW")
+        from studio_speech_runtime import install
+        speech_package = install(site, speech_archive, speech_model, speech_from, repair=repair_speech)
     attention = []
     clients = ensure_clients(site, preserved=attention)
     names = check_bridge(workspace)
@@ -168,7 +182,8 @@ def setup(site, mode, media_root=None, archive=None):
             'media_pair': state, 'media_preflight': preview,
             'client_projects': str(clients), 'inbox': str(workspace / 'inbox'),
             'mcp_tools': names, 'mcp': 'STATUS_CALL_PASSED',
-            'models_or_credentials_installed': False, 'rendered': False,
+            'speech_check': speech_state(site), 'speech_package': speech_package,
+            'models_or_credentials_installed': speech_package in ("INSTALLED", "REPAIRED_WITH_BACKUP"), 'rendered': False,
             'full_studio_runtime': 'OPTIONAL_NOT_INSTALLED',
             'native_review': 'EXTERNAL_SESSION_REQUIRED'}
 
@@ -179,6 +194,11 @@ def main():
     parser.add_argument('--mode', choices=['text', 'preview'], required=True)
     parser.add_argument('--media-root', type=Path)
     parser.add_argument('--archive', type=Path)
+    parser.add_argument('--speech', action='store_true')
+    parser.add_argument('--repair-speech', action='store_true')
+    parser.add_argument('--speech-archive', type=Path)
+    parser.add_argument('--speech-model', type=Path)
+    parser.add_argument('--speech-from', type=Path)
     args = parser.parse_args()
     try:
         result = setup(**vars(args))

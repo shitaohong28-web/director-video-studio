@@ -229,7 +229,11 @@ def verify_join_scan(scan, runs, fps, frames):
 
 def measure(source, video, plan, runs, fps, frames):
     import editorial_auto_review as auto
+    import studio_preview_audit as audit
     from t19_content_sync import verify_segment_content_sync
+    from media_policy import require_isolated
+    require_isolated()
+    movie_hash = wf.sha256_file(video)
     probe = _run(["ffprobe", "-v", "error", "-of", "json", "-show_streams", str(video)], video.parent, 20)
     streams = json.loads(probe.stdout)["streams"]
     if [s["codec_type"] for s in streams] != ["video", "audio"]:
@@ -238,8 +242,18 @@ def measure(source, video, plan, runs, fps, frames):
     if (int(v["nb_frames"]) != frames or F(v["avg_frame_rate"]) != fps or
             abs(F(a["duration"]) - frames / fps) > max(F(1, 40), 1 / fps)):
         raise ValueError("预览帧数、声音时长或字幕数量与草稿不一致。")
-    _run(["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(video),
-          "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], video.parent, 240)
+    # Retain numeric frame reductions from the existing complete decode, not
+    # a second full video pass. The null output decodes the entire audio track.
+    if frames * audit.WIDTH * audit.HEIGHT > 64 * 1024**2:
+        raise ValueError("逐帧检查超过轻量预览的内存范围，请缩短预览后重试。")
+    raw = _run(["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "3",
+                "-protocol_whitelist", "file,pipe", "-i", str(video), "-map", "0:v:0",
+                "-vf", f"scale={audit.WIDTH}:{audit.HEIGHT}:flags=area,format=gray",
+                "-fps_mode", "passthrough", "-frames:v", str(frames+1),
+                "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1",
+                "-map", "0:a:0", "-f", "null", "-"], video.parent, 240).stdout
+    trace = audit.frame_trace(raw, frames)
+    del raw
     picture = auto.compare_source_and_program_frames(
         source, video, plan, fps_rational=fps, total_frames=frames)
     windows = pcm_windows(runs, fps)
@@ -248,8 +262,10 @@ def measure(source, video, plan, runs, fps, frames):
     levels = short_turns(source, video, plan, runs, fps)
     import interview_signals
     pixels = interview_signals.measure_burned_captions(video.parent, plan, video, dict(
-        width=v["width"],height=v["height"],fps_rational=str(fps)),wf.sha256_file(video),frames)
+        width=v["width"],height=v["height"],fps_rational=str(fps)),movie_hash,frames)
     return {"fps_rational": str(fps), "frame_count": frames, "full_decode": True,
+            "identity":dict(media_sha256=movie_hash,source_sha256=plan["source_hash"],plan_hash=wf.sha256_json(plan)),
+            "frame_trace":trace, "audio_trace":audit.audio_trace(source,video,runs,fps),
             "join_scan": scan_joins(video, runs, fps, frames),
             "picture": picture, "audio": pcm, "short_turns": levels, "caption_pixels":pixels, "subtitle_mode":"burned"}
 
@@ -269,18 +285,20 @@ def _staging(folder):
             stage.rmdir()
 
 
-def _check_measured(folder, measured, draft_hash, source_hash):
+def _check_measured(folder, measured, draft_hash, source_hash, review=None):
     # A technical failure is not a successful viewing request. Store only the
     # measurements so the same draft can be retried after the fault is corrected.
     picture = measured["picture"]["status"]
     audio = measured["audio"]["audio_event_sync"]["status"]
     scan = measured.get("join_scan", {})
     ink = measured.get("caption_pixels", {})
-    if "FAIL" in (picture, audio, scan.get("status")) or ink.get("status") in ("FAIL","UNKNOWN"):
+    if ("FAIL" in (picture, audio, scan.get("status"), (review or {}).get("status"))
+            or ink.get("status") in ("FAIL","UNKNOWN")):
         diagnostic = folder / ("preview-failure-" + uuid.uuid4().hex[:12] + ".json")
         with diagnostic.open("x", encoding="utf-8") as f:
             json.dump({"status": "FAIL", "draft_sha256": draft_hash, "source_sha256": source_hash,
-                       "measurements": measured, "human_approval": False}, f, ensure_ascii=False, indent=2)
+                       "measurements": measured, "technical_review":review, "human_approval": False,
+                       "final": False}, f, ensure_ascii=False, allow_nan=False, indent=2)
         if ink.get("status") in ("FAIL","UNKNOWN"):
             raise ValueError(f"部分字幕未能在预览画面上检出，请检查字体与烧录记录 {diagnostic}")
         if scan.get("blocking"):
@@ -288,6 +306,11 @@ def _check_measured(folder, measured, draft_hash, source_hash):
             at = float(row["start_frame"] / F(scan["fps"]))
             raise ValueError(f"预览 {at:.2f} 秒处发现 {row['frames']} 帧残镜 ({row['code']})。"
                              f"请保留完整问答并调整选段后再预览，草稿与检测已保留在 {diagnostic}")
+        if review:
+            issue = next((row for row in review["issues"] if row["severity"] == "FAIL"), None)
+            if issue:
+                at = issue["program_range_sec"][0]
+                raise ValueError(f"预览 {at:.2f} 秒未通过技术检查 ({issue['code']})。请核对 {diagnostic}")
         raise ValueError(f"素材预览未通过音画检测，已保留草稿。请核对 {diagnostic}")
 
 
@@ -304,6 +327,7 @@ def verify_preview_pixels(measured, plan, movie_hash, fps, frames):
 def audition(folder, plan, source, draft):
     """Read-only against source and job. Publish only as an unapproved material preview."""
     from media_policy import require_isolated
+    import studio_preview_audit as audit
     require_isolated()
     source, draft, folder = Path(source), Path(draft), Path(folder)
     if Path(plan["source"]).resolve(strict=True) != source or json.loads(draft.read_text("utf-8-sig")) != plan:
@@ -337,19 +361,27 @@ def audition(folder, plan, source, draft):
         if wf.sha256_file(source) != plan["source_hash"] or wf.sha256_file(draft) != draft_hash:
             raise ValueError("预览生成期间原片或草稿有变化，停止使用该预览。")
         _check_measured(folder, measured, draft_hash, plan["source_hash"])
-        verify_join_scan(measured.get("join_scan"), runs, fps, frames)
-        verify_preview_pixels(measured, plan, wf.sha256_file(video), fps, frames)
         result = {"status": "HUMAN_REVIEW_REQUIRED", "kind": "material_preview", "runs": runs,
+                  "preview_version":audit.VERSION,
                   "video": str(destination / video.name), "subtitles": str(destination / sub.name),
                   "video_sha256": wf.sha256_file(video), "srt_sha256": wf.sha256_file(sub),
-                  "source_sha256": plan["source_hash"], "draft_sha256": draft_hash,
+                  "source_sha256": plan["source_hash"], "source_bytes":source.stat().st_size, "draft_sha256": draft_hash,
                   "human_approval": False, "final": False, "measurements": measured}
+        review = audit.build(plan, result)
+        _check_measured(folder, measured, draft_hash, plan["source_hash"], review)
+        result["technical_review"] = review
         from studio_preview_view import write_view
         checklist = write_view(stage / "review.html", plan, result)
         result.update(checklist=checklist, review_html=str(destination / "review.html"),
                       review_html_sha256=wf.sha256_file(stage / "review.html"))
-        (stage / "report.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        report = stage / "report.json"
+        report.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
+        report_hash = wf.sha256_file(report)
+        if (wf.sha256_file(video) != result["video_sha256"] or wf.sha256_file(sub) != result["srt_sha256"]
+                or wf.sha256_file(draft) != draft_hash):
+            raise ValueError("审片过程中预览或草稿发生变化。")
         os.rename(stage, destination)
-    return {**{k: v for k, v in result.items() if k not in ("measurements", "runs")},
+    return {**{k: v for k, v in result.items() if k not in ("measurements", "runs", "technical_review")},
+            "technical_review":audit.summary(review), "report_sha256":report_hash,
             "report": str(destination / "report.json"), "picture": measured["picture"].get("status"),
             "audio": measured["audio"]["audio_event_sync"]["status"], "frames": frames}

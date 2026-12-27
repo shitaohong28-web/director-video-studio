@@ -24,6 +24,8 @@ LOCAL = TOOLS / "studio_local.py"
 CODE = TOOLS.parent
 PERMIT_LIMIT = 64 * 1024
 OPTION = {"A": "OPT_A_CHRONO_ARC", "B": "OPT_B_TENSION_REORDER"}
+PREVIEW_RECEIPT = "preview-receipt.json"
+PREVIEW_SCHEMA = "director-preview-receipt-v1"
 
 
 def _local(raw, *, directory=False, optional=False):
@@ -124,7 +126,7 @@ class _PermitParser(argparse.ArgumentParser):
         raise Refused("INVALID_PERMIT_ARGUMENTS", "请用 permit --help 核对个人授权参数。")
 
 
-def issue_cli(argv):
+def issue_cli(argv, *, expected_transcript_sha256=None, expected_media_sha256=None):
     """This entry is absent from both tool catalogs and from dispatch()."""
     parser = _PermitParser(prog="studio_agent.py permit", allow_abbrev=False,
                            description="由操作者在独立终端签发一次本机原文字幕试剪许可。")
@@ -157,6 +159,13 @@ def issue_cli(argv):
             "rights_basis": args.rights_basis, "timebase_evidence": args.timebase_evidence,
             "identity": _identity(config, media, raw),
         }
+        # The operator saw a specific plan and (for ASR) a specific recording.
+        # Compare to the exact identity we are about to sign, before creating any grant.
+        identity = doc["identity"]
+        if expected_transcript_sha256 is not None and identity["transcript"] != expected_transcript_sha256:
+            raise Refused("PLAN_CHANGED", "授权期间字幕已改变，请重新核对选段。")
+        if expected_media_sha256 is not None and identity["media"] != expected_media_sha256:
+            raise Refused("SPEECH_INPUT_CHANGED", "授权期间原片已更换，请用与自动字幕匹配的素材重试。")
         payload = _encode(doc).encode("utf-8")
         if len(payload) > PERMIT_LIMIT:
             _invalid()
@@ -266,16 +275,133 @@ def _import(root, run, out, doc, source):
             or result["structure"]["selected_option_id"] != OPTION[plan["option"]]):
         _invalid()
     _plain(out, directory=True)
-    brief = _decode(_read(out / "edit_brief.json", bridge.MAX_REPORT))
+    raw_brief = _read(out / "edit_brief.json", bridge.MAX_REPORT)
+    brief = _decode(raw_brief)
     if (brief["target_duration_sec"] != plan["target_duration_sec"]
             or brief["selected_option_id"] != OPTION[plan["option"]]):
         _invalid()
+    return {"source": doc["identity"]["transcript"], "edit_brief": hashlib.sha256(raw_brief).hexdigest(),
+            "compare_html": _sha(out / "compare.html")}
+
+
+def _outputs(run):
+    out = run / "preview"
+    target = _local(out / "material-preview", directory=True)
+    return {"draft": out / "draft_plan.json", "compare_html": out / "compare.html",
+            "video": target / "preview.mp4", "subtitles": target / "preview.srt",
+            "review_html": target / "review.html", "report": target / "report.json"}
+
+
+def _projection(root, run, files, option, frames, technical_review):
+    """Exactly the same compact, local-path-free projection at creation and readback."""
+    from studio_preview_audit import summary
+    review = summary(technical_review)
+    if (option not in OPTION or type(frames) is not int or frames <= 0
+            or review["status"] not in ("PASS", "UNKNOWN", "REVIEW_ADVISORIES")
+            or review["human_review_required"] is not True or review["total_frames"] != frames):
+        _invalid()
+    for name, value in review.items():
+        if name not in ("status", "human_review_required"):
+            bridge._number(value)
+    return {
+        **bridge.GATES, "status": "DRAFT_ONLY", "acl_cleanup": "REVOKED", "media_rendered": True,
+        "human_approval": False, "review_master_rendered": False, "final": False,
+        "selected_option": option, "frames": frames, "subtitle_mode": "burned",
+        "technical_review": review,
+        "run_id": run.name, "run_dir": run.relative_to(root).as_posix(),
+        "outputs": {name: path.relative_to(root).as_posix() for name, path in files.items()},
+    }
+
+
+def _request_binding(doc):
+    # Distinguish two grants with identical material and timings without storing a permit ID.
+    data = [doc["nonce"], doc["identity"]["media"], doc["identity"]["transcript"],
+            doc["plan"]["option"], doc["plan"]["target_duration_sec"]]
+    return hashlib.sha256(_encode(data).encode("utf-8")).hexdigest()
+
+
+def _receipt_bytes(root, body):
+    folder = _local(root / ".permits", directory=True)
+    # Separate domain from the one-use JSON grants. An authenticator here grants no authority.
+    payload = PREVIEW_SCHEMA.encode("ascii") + b"\0" + _encode([str(root), body]).encode("utf-8")
+    return _encode({"body": body, "hmac_sha256": _signature(folder, payload)}).encode("utf-8")
+
+
+def _inputs(run, suffix):
+    sources = [run / ("source" + ext) for ext in (".txt", ".srt", ".json")]
+    source, = [path for path in sources if os.path.lexists(path)]
+    if source.suffix != suffix:
+        _invalid()
+    return {"source": source, "edit_brief": run / "preview" / "edit_brief.json"}
+
+
+def _save_receipt(root, run, doc, suffix, imported, receipt, value):
+    """Only called after _verify has validated the isolation proof, measurements and hashes."""
+    inputs = {**_inputs(run, suffix), "compare_html": _outputs(run)["compare_html"]}
+    if {name: _sha(path) for name, path in inputs.items()} != imported:
+        _invalid()
+    preview = receipt["result"]["material_preview"]
+    hashes = {**imported, "draft": preview["draft_sha256"], "report": preview["report_sha256"],
+              "video": preview["video_sha256"], "subtitles": preview["srt_sha256"],
+              "review_html": preview["review_html_sha256"]}
+    body = {"schema": PREVIEW_SCHEMA, "run_id": run.name, "status": value["status"],
+            "mode": receipt["mode"], "acl_cleanup": receipt["acl_cleanup"],
+            "request_sha256": _request_binding(doc), "source_suffix": suffix, "files_sha256": hashes,
+            "selected_option": value["selected_option"], "frames": value["frames"],
+            "technical_review": value["technical_review"]}
+    _exclusive(run / PREVIEW_RECEIPT, _receipt_bytes(root, body))
+
+
+def _load_receipt(root, run):
+    bridge._validate("studio_summary", {"run_id": run.name})
+    if run.parent != root / "runs":
+        _invalid()
+    _local(run, directory=True)
+    raw = _read(run / PREVIEW_RECEIPT, PERMIT_LIMIT)
+    body = _decode(raw)["body"]
+    if (not hmac.compare_digest(raw, _receipt_bytes(root, body))
+            or body["schema"] != PREVIEW_SCHEMA or body["run_id"] != run.name
+            or body["status"] != "DRAFT_ONLY" or body["mode"] != "ZERO_CAPABILITY_COMMAND"
+            or body["acl_cleanup"] != "REVOKED"):
+        _invalid()
+    return body
+
+
+def verify_preview_binding(root, run_id, doc):
+    """Operator-only correlation after studio_summary. No source or video read, no permission change."""
+    try:
+        bridge._validate("studio_summary", {"run_id": run_id})
+        root = bridge._workspace(root)
+        body = _load_receipt(root, root / "runs" / run_id)
+        return (doc["workspace"] == str(root)
+                and hmac.compare_digest(body["request_sha256"], _request_binding(doc)))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, bridge.Refused):
+        return False
+
+
+def preview_summary(root, run):
+    """Verify all bound outputs without re-opening the original, decoding media or reusing a permit."""
+    body = _load_receipt(root, run)
+    files = _outputs(run)
+    bound = {**files, **_inputs(run, body["source_suffix"])}
+    before = {path: _plain(path) for path in bound.values()}
+    if {key: _sha(path) for key, path in bound.items()} != body["files_sha256"]:
+        _invalid()
+    # A large video may take time to hash. Also reject an earlier file replaced during the scan.
+    for path, old in before.items():
+        now = _plain(path)
+        if not os.path.samestat(old, now) or (old.st_mtime_ns, old.st_size) != (now.st_mtime_ns, now.st_size):
+            _invalid()
+    if _load_receipt(root, run) != body:
+        _invalid()
+    return _projection(root, run, files, body["selected_option"], body["frames"], body["technical_review"])
 
 
 def _verify(root, run, out, doc, receipt):
     proof = receipt["preflight"]["proof"]
     token = receipt["launch"]["suspended_token"]
-    if (receipt["status"] != "PASS" or receipt["mode"] != "ZERO_CAPABILITY_COMMAND"
+    if (out != run / "preview" or run.parent != root / "runs" or type(receipt["launch"]["exit_code"]) is not int
+            or receipt["status"] != "PASS" or receipt["mode"] != "ZERO_CAPABILITY_COMMAND"
             or receipt["acl_cleanup"] != "REVOKED" or receipt["launch"]["exit_code"] != 0
             or token["is_appcontainer"] is not True or token["capability_sids"] != []
             or proof["status"] != "PASS" or proof["child"]["status"] != "PASS"
@@ -292,18 +418,18 @@ def _verify(root, run, out, doc, receipt):
             or result["selected_option_id"] != OPTION[option] or result["transcript_cache"] != "HIT"
             or type(preview["frames"]) is not int or preview["frames"] < 1):
         _invalid()
-    target = out / "material-preview"
-    _local(target, directory=True)
-    files = {"draft": out / "draft_plan.json", "compare_html": out / "compare.html",
-             "video": target / "preview.mp4", "subtitles": target / "preview.srt",
-             "review_html": target / "review.html", "report": target / "report.json"}
+    files = _outputs(run)
     if result["draft"] != str(files["draft"]) or preview["report"] != str(files["report"]):
         _invalid()
-    report = _decode(_read(files["report"], bridge.MAX_REPORT))
-    draft = _decode(_read(files["draft"], bridge.MAX_REPORT))
+    raw_report = _read(files["report"], bridge.MAX_REPORT)
+    raw_draft = _read(files["draft"], bridge.MAX_REPORT)
+    report, draft = _decode(raw_report), _decode(raw_draft)
     if (draft["source_hash"] != digest or draft["draft_provenance"]["material_preview_only"] is not True
             or draft["structural_options"]["selected_option_id"] != OPTION[option]
-            or report["measurements"]["subtitle_mode"] != "burned"):
+            or report["measurements"]["subtitle_mode"] != "burned"
+            or report["measurements"]["frame_count"] != preview["frames"]
+            or hashlib.sha256(raw_report).hexdigest() != preview["report_sha256"]
+            or hashlib.sha256(raw_draft).hexdigest() != preview["draft_sha256"]):
         _invalid()
     for data in (report, preview):
         if (data["kind"] != "material_preview" or data["status"] != "HUMAN_REVIEW_REQUIRED"
@@ -317,13 +443,37 @@ def _verify(root, run, out, doc, receipt):
             _invalid()
     if not _plain(files["compare_html"]).st_size:
         _invalid()
-    return {
-        **bridge.GATES, "status": "DRAFT_ONLY", "acl_cleanup": "REVOKED", "media_rendered": True,
-        "human_approval": False, "review_master_rendered": False, "final": False,
-        "selected_option": option, "frames": preview["frames"], "subtitle_mode": "burned",
-        "run_id": run.name, "run_dir": run.relative_to(root).as_posix(),
-        "outputs": {name: path.relative_to(root).as_posix() for name, path in files.items()},
-    }
+    from fractions import Fraction
+    from studio_preview_audit import verify, VERSION
+    from studio_material_preview import captions
+    summary = verify(draft, report)
+    fps = Fraction(report["measurements"]["fps_rational"])
+    text = _read(files["subtitles"], bridge.MAX_REPORT).decode("utf-8-sig").replace("\r\n","\n")
+    if (preview["preview_version"] != VERSION or preview["technical_review"] != summary
+            or preview["picture"] != report["measurements"]["picture"]["status"]
+            or preview["audio"] != report["measurements"]["audio"]["audio_event_sync"]["status"]
+            or text != captions(draft, preview["frames"]/fps)
+            or _sha(files["report"]) != preview["report_sha256"]):
+        _invalid()
+    return _projection(root, run, files, option, preview["frames"], summary)
+
+
+def _failure_advice(out, source_digest):
+    """A failure is still a refusal. Never pass raw worker logs, paths or dialogue to the client."""
+    try:
+        from studio_preview_audit import failure_advice
+        directory = _local(out, directory=True)
+        files = list(directory.glob("preview-failure-*.json"))
+        if len(files) != 1 or not re.fullmatch(r"preview-failure-[a-f0-9]{12}\.json", files[0].name):
+            return None
+        data = _decode(_read(files[0], bridge.MAX_REPORT))
+        if (data["status"] != "FAIL" or data["source_sha256"] != source_digest
+                or data["draft_sha256"] != _sha(_local(directory / "draft_plan.json"))
+                or data["human_approval"] is not False or data["final"] is not False):
+            return None
+        return failure_advice(data["measurements"], data.get("technical_review"))
+    except (Refused, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, ArithmeticError, RecursionError):
+        return None
 
 
 def _produce(root, doc, run_id):
@@ -333,7 +483,7 @@ def _produce(root, doc, run_id):
     try:
         _plain(root / "runs", directory=True)
         run.mkdir(mode=0o700)
-        _import(root, run, out, doc, source)
+        imported = _import(root, run, out, doc, source)
     except Exception:
         raise Refused("PREVIEW_IMPORT_FAILED", "许可已使用。请核对完整时间码、原片匹配、选题与双方案生成条件。") from None
     _check_inputs(root, doc)
@@ -348,10 +498,16 @@ def _produce(root, doc, run_id):
         raise Refused("ACL_UNVERIFIED", "未确认本机权限回收，请先在本机检查隔离启动记录。许可已使用。") from None
     if code and receipt.get("status") == "PREFLIGHT_BLOCKED" and receipt["acl_cleanup"] == "NO_GRANTS":
         raise Refused("PREFLIGHT_BLOCKED", "隔离启动前已停止，未新增访问权限。请检查安装、可用空间与媒体路径。许可已使用。")
+    if code and receipt.get("acl_cleanup") == "REVOKED":
+        advice = _failure_advice(out, doc["identity"]["media"])
+        if advice:
+            raise Refused("PREVIEW_TECHNICAL_STOP", advice + "本次许可已使用。")
     try:
         if code != 0:
             _invalid()
-        return _verify(root, run, out, doc, receipt)
+        value = _verify(root, run, out, doc, receipt)
+        _save_receipt(root, run, doc, source[0], imported, receipt, value)
+        return value
     except Exception:
         raise Refused("PREVIEW_NOT_VERIFIED", "本机试剪、隔离或产物核对未通过。许可已使用，请本人检查任务。") from None
 
@@ -367,4 +523,4 @@ def preview(root, permit):
     except Refused:
         raise
     except Exception:
-        raise Refused("PERMIT_UNAVAILABLE", "找不到有效的一次性试剪许可，请由本人在独立终端核对。") from None
+        raise Refused("PERMIT_UNAVAILABLE", "找不到有效的一次性试剪许可，请由本人在本机窗口或独立终端核对。") from None

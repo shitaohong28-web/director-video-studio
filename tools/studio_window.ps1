@@ -75,7 +75,7 @@ $Markup = @'
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Margin="10,0,0,0">
      <TextBlock x:Name="ReadyState" Text="尚未配置" FontWeight="DemiBold" Foreground="#D3F778"/>
-     <TextBlock Text="Windows    /    R19" FontSize="13" Margin="0,7,0,0" Foreground="#9DC0B1"/>
+     <TextBlock Text="Windows    /    R20" FontSize="13" Margin="0,7,0,0" Foreground="#9DC0B1"/>
     </StackPanel>
     <StackPanel x:Name="Menu">
      <Button x:Name="NavSetup" Content="01　环境配置" Style="{StaticResource Nav}"/>
@@ -104,6 +104,18 @@ $Markup = @'
       </Border>
       <Border Style="{StaticResource Card}">
        <StackPanel>
+        <TextBlock Text="没有字幕？从音视频开始" Style="{StaticResource H2}"/>
+        <TextBlock Text="本机试剪 + Whisper small。识别原声、标记存疑句并生成两种剪法。只在本机处理。" Style="{StaticResource Copy}"/>
+        <WrapPanel>
+         <Button x:Name="InstallSpeech" Content="选装自动字幕…" Style="{StaticResource Primary}"/>
+         <Button x:Name="OfflineSpeech" Content="从离线包配置"/>
+         <CheckBox x:Name="RepairSpeech" Content="修复并备份旧版" Margin="0,0,14,0" FontSize="13" Foreground="#496860" VerticalAlignment="Center"/>
+         <TextBlock x:Name="SpeechStatus" Text="另需约 473 MiB" Foreground="#496860" FontSize="14"/>
+        </WrapPanel>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
         <TextBlock Text="只做文字选段" Style="{StaticResource H2}"/>
         <TextBlock Text="导入带时间码的文字稿，比较两版方案。可随时补装试剪工具。" Style="{StaticResource Copy}"/>
         <WrapPanel><Button x:Name="InstallText" Content="下载并配置文字环境"/><TextBlock Text="Python    /    约 13 MiB" Foreground="#496860"/></WrapPanel>
@@ -114,7 +126,7 @@ $Markup = @'
        <Button x:Name="CheckInstall" Content="检查本机连接"/>
        <Button x:Name="GoPlan" Content="开始选段  →" Style="{StaticResource Primary}"/>
       </WrapPanel>
-      <TextBlock Text="下载来自 python.org、Gyan.dev 或 GitHub GyanD，校验通过后才解压。详情见 DEPENDENCIES.md。没有额外安装模型或账号。首次试剪仍会进行离线隔离检查。" Style="{StaticResource Copy}" Margin="0,17,0,0" FontSize="13"/>
+      <TextBlock Text="基础组件来自 Python 和 Gyan。选装语音时另从 GitHub 与 Hugging Face 获取模型及程序。请先核对 DEPENDENCIES.md 中的来源和条款。" Style="{StaticResource Copy}" Margin="0,17,0,0" FontSize="13"/>
      </StackPanel>
      <StackPanel x:Name="AgentPage" Visibility="Collapsed">
       <TextBlock Text="接入你的 Agent" Style="{StaticResource Title}"/>
@@ -135,14 +147,36 @@ $Markup = @'
        <WrapPanel><Button x:Name="OpenClient" Content="打开配置目录"/><Button x:Name="OpenInbox" Content="打开收件箱"/><Button x:Name="CheckMcp" Content="测试本机 MCP"/></WrapPanel>
       </StackPanel></Border>
       <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Text="验证工具能否完成任务" Style="{StaticResource H2}"/>
+       <WrapPanel><Button x:Name="Exercise" Content="实跑示例" Style="{StaticResource Primary}"/>
+        <TextBox x:Name="RunId" MaxLength="20" Width="225" AutomationProperties.Name="任务编号" ToolTip="输入助手返回的 20 位任务编号" FontFamily="Consolas"/>
+        <Button x:Name="VerifyRun" Content="核对回执"/></WrapPanel>
+       <TextBlock x:Name="RunStatus" Text="示例只测本机工具。要核对助手实际做过的任务，请输入它返回的 20 位编号。" Style="{StaticResource Copy}" FontSize="14" Margin="0,12,0,0"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Text="在客户端里试一句" Style="{StaticResource H2}"/>
-       <TextBox x:Name="ExamplePrompt" Text="调用 studio_demo，比较 A、B 两版的时长，告诉我在哪里看结果。" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Margin="0,0,0,9" Padding="12"/>
+       <TextBox x:Name="ExamplePrompt" Text="请在同一连接依次调用 director-video 的 studio_status、studio_demo，再用该 run_id 调用 studio_summary。比较两版时长、复听点，给我 20 位任务编号。只用虚构示例，不渲染、不上传。" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Margin="0,0,0,9" Padding="12"/>
        <TextBlock Text="文字稿放在本机收件箱，只把文件名告诉 Agent。第三方客户端可能将对话发给模型，请自行核对数据权限。客户端的信任和批准提示需要本人操作。" Style="{StaticResource Copy}" FontSize="14" Margin="0,4,0,0"/>
       </StackPanel></Border>
      </StackPanel>
      <StackPanel x:Name="PlanPage" Visibility="Collapsed">
       <TextBlock Text="同一段访谈，两种剪法" Style="{StaticResource Title}"/>
-      <TextBlock Text="选择文字稿，或先试试 48 秒的虚构故事《河边记录》。" Style="{StaticResource Copy}"/>
+      <TextBlock Text="已有字幕可直接导入。也可以从原片识别对白，或先试试 48 秒的《河边记录》。" Style="{StaticResource Copy}"/>
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <WrapPanel>
+        <Button x:Name="ChooseSpeech" Content="从音视频识别" Style="{StaticResource Primary}"/>
+        <ComboBox x:Name="SpeechLanguage" SelectedIndex="0" Width="147" Padding="8,7" Margin="0,0,13,0" AutomationProperties.Name="对白语言">
+         <ComboBoxItem Content="自动检测" Tag="auto"/><ComboBoxItem Content="普通话 · 简体" Tag="zh"/><ComboBoxItem Content="英语" Tag="en"/>
+         <ComboBoxItem Content="日语" Tag="ja"/><ComboBoxItem Content="韩语" Tag="ko"/><ComboBoxItem Content="法语" Tag="fr"/>
+         <ComboBoxItem Content="德语" Tag="de"/><ComboBoxItem Content="西班牙语" Tag="es"/>
+        </ComboBox>
+        <Button x:Name="ListenSpeech" Content="校对字幕" Visibility="Collapsed"/>
+        <Button x:Name="SeeSrt" Content="字幕目录" Visibility="Collapsed"/>
+        <Button x:Name="GoSpeech" Content="配置自动字幕"/>
+       </WrapPanel>
+       <CheckBox x:Name="RefreshSpeech" Content="强制重新识别，保留旧稿" FontSize="13" Foreground="#496860" Margin="0,10,0,0"/>
+       <TextBlock x:Name="TranscriptStatus" Style="{StaticResource Copy}" FontSize="14" Margin="0,11,0,0" Text="语音识别可选。已有 SRT 可直接使用下方入口。"/>
+      </StackPanel></Border>
       <Border Style="{StaticResource Card}" x:Name="DropArea" AllowDrop="True"><StackPanel>
        <TextBlock Text="文字稿" Style="{StaticResource H2}"/>
        <WrapPanel><Button x:Name="PickFile" Content="选择文件"/><Button x:Name="Sample" Content="使用示例"/>
@@ -177,11 +211,25 @@ $Markup = @'
        <CheckBox x:Name="Timing" Content="我已核对文字稿和原片的起点、时间轴一致。" Margin="0,0,0,17"/>
        <WrapPanel>
         <Button x:Name="RenderOnce" Content="授权一次并试剪" Style="{StaticResource Primary}"/>
+        <Button x:Name="Offer" Content="交给 Agent 试剪…" ToolTip="仅生成一份本机试剪许可，由本人提供给指定助手"/>
         <Button x:Name="SeeCuts" Content="核对选段"/><Button x:Name="OpenRuns" Content="所有记录"/>
        </WrapPanel>
       </StackPanel></Border>
+      <Border Style="{StaticResource Card}" x:Name="Handoff" Visibility="Collapsed">
+       <StackPanel>
+        <TextBlock x:Name="HandoffTitle" Style="{StaticResource H2}"/>
+        <TextBlock x:Name="HandoffNote" Style="{StaticResource Copy}" FontSize="14"/>
+        <TextBox x:Name="HandoffPrompt" IsReadOnly="True" AutomationProperties.Name="本次试剪指令" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="142" Margin="0,12,0,15" FontSize="14"/>
+        <WrapPanel>
+         <Button x:Name="ReadHandoff" Content="取回试剪结果" Style="{StaticResource Primary}"/>
+         <Button x:Name="CancelHandoff" Content="撤回未用许可"/>
+         <Button x:Name="CloseHandoff" Content="收起已领取的任务" Visibility="Collapsed"/>
+        </WrapPanel>
+       </StackPanel>
+      </Border>
       <Border Style="{StaticResource Card}" x:Name="Plays" Visibility="Collapsed"><StackPanel>
        <TextBlock x:Name="DraftLabel" Style="{StaticResource H2}"/>
+       <TextBlock x:Name="AuditLabel" Style="{StaticResource Copy}" FontSize="14" AutomationProperties.Name="自动技术审片结果"/>
        <WrapPanel>
         <Button x:Name="SeePreview" Content="打开审片页" Style="{StaticResource Primary}"/>
         <Button x:Name="SeeVideo" Content="本次 MP4"/><Button x:Name="LastVideo" Content="上次 MP4"/>
@@ -220,6 +268,7 @@ foreach ($match in [regex]::Matches($Markup, 'x:Name="(\w+)"')) {
 $State = @{
     Busy=$null; Ready=$false; Media=$false; Pages=@('Setup','Agent','Plan','Preview')
     File=$null; Movie=$null; Sample=$false; Plan=$null; Now=$null; Previous=$null
+    SpeechReady=$false; Speech=$null; SpeechFile=$null; SpeechAudioOnly=$false; Offer=$null
     Scope=$null; Page='Setup'; Layout=$null; Revision=$null; Stale=$false
 }
 function Show-StudioStatus([string]$Text, [switch]$Problem) {
@@ -234,6 +283,7 @@ function Reset-StudioConsent {
 function Set-StudioStale {
     if ($State.Now) {
         $State.Stale=$true
+        $UI.AuditLabel.Text='以下记录对应之前生成的版本。'
         $UI.DraftLabel.Text='上次成功的试剪　·　'+$State.Now.selected_option+' 版　/　尚未为当前选择生成新片'
     }
 }
@@ -245,18 +295,36 @@ function Update-StudioActions {
     foreach($name in @('GoPlan','CheckMcp','OpenClient','OpenInbox','OpenRuns','CheckClient','MakePlan')){
         $UI[$name].IsEnabled=$ready
     }
+    $speechAvailable=$ready -and $State.Media -and $State.SpeechReady
+    $UI.ChooseSpeech.IsEnabled=$speechAvailable
+    $UI.SpeechLanguage.IsEnabled=$speechAvailable
+    $UI.RefreshSpeech.IsEnabled=$speechAvailable
+    $UI.GoSpeech.Visibility=if($speechAvailable){'Collapsed'}else{'Visible'}
+    $UI.ListenSpeech.Visibility=if($State.Speech){'Visible'}else{'Collapsed'}
+    $UI.SeeSrt.Visibility=$UI.ListenSpeech.Visibility
+    if(!$State.Speech){
+        $UI.TranscriptStatus.Text=if($speechAvailable){'按下方目标时长生成方案。普通话可选简体，已有相同识别稿时自动复用。'}else{'语音识别可选。已有 SRT 可直接使用下方入口。'}
+    }
+    $UI.Exercise.IsEnabled=$ready
+    $UI.VerifyRun.IsEnabled=$ready -and ($UI.RunId.Text -cmatch '^[0-9a-f]{20}$')
     $UI.GoPreview.IsEnabled=$planned
     $UI.Compare.IsEnabled=$planned
     $UI.SeeCuts.IsEnabled=$planned
-    $UI.PickMedia.IsEnabled=$planned -and $State.Media
+    $UI.PickMedia.IsEnabled=$planned -and $State.Media -and !$State.SpeechAudioOnly
+    $UI.Rights.IsEnabled=$UI.PickMedia.IsEnabled
+    $UI.Timing.IsEnabled=$UI.PickMedia.IsEnabled
     $UI.CaptionCard.IsEnabled=$planned -and $State.Plan.source_name.EndsWith('.srt')
     $UI.RenderOnce.IsEnabled=$UI.PickMedia.IsEnabled -and $State.Movie -and $UI.Rights.IsChecked -and $UI.Timing.IsChecked
+    $UI.Offer.IsEnabled=$UI.RenderOnce.IsEnabled -and !$State.Offer
+    $UI.Handoff.Visibility=if ($State.Offer){'Visible'}else{'Collapsed'}
+    if($State.Offer){$UI.RenderOnce.IsEnabled=$false}
     $UI.PlanResult.Visibility=if ($State.Plan) {'Visible'} else {'Collapsed'}
     $UI.Plays.Visibility=if ($State.Now) {'Visible'} else {'Collapsed'}
     $UI.SeeVideo.Content=if ($State.Stale) {'上次成功的 MP4'} else {'本次 MP4'}
     $UI.SeePreview.Content=if ($State.Stale) {'上次审片页'} else {'打开审片页'}
     $UI.LastVideo.IsEnabled=$null -ne $State.Previous
     $UI.PreviewHint.Text=if (!$planned) {'请先生成两份带时间码的选段方案。'}
+        elseif ($State.SpeechAudioOnly) {'此稿来自录音，只能核听和选段。要试剪，请从视频识别，或先核对视频时间轴，再单独导入 SRT。'}
         elseif (!$State.Media) {'请先在环境配置中补装试剪工具，然后选择原片。'}
         elseif ($State.Sample) {'示例仅配套 48 秒的《河边记录》动画。请勿与自己的素材混用。'}
         else {'生成带原文字幕的 MP4 草稿，等待本人看听。不会生成终版或自动上传。'}
@@ -276,6 +344,8 @@ function Set-StudioPage([string]$Name) {
 }
 function Set-StudioInput([string]$File, [switch]$Sample) {
     $State.Revision=$null
+    $State.Speech=$null
+    $State.SpeechAudioOnly=$false
     $State.Stale=$false
     $State.File=$File
     $State.Sample=[bool]$Sample
@@ -335,6 +405,7 @@ function Show-StudioClient {
 function Set-StudioPlan($Result) {
     Set-StudioStale
     $State.Plan=$Result
+    $UI.RunId.Text=$Result.run_id
     $UI.Counts.Text=if ($Result.status -eq 'PROPOSALS_READY') {
         ($Result.options | ForEach-Object { '{0} 版　{1} 秒  ·  {2} 段  ·  复听 {3} 处' -f $_.option,$_.estimated_duration_sec,$_.keep_count,$_.relisten_count }) -join [Environment]::NewLine
     } elseif ($Result.status -eq 'TIMECODES_REQUIRED') {
@@ -345,27 +416,73 @@ function Set-StudioPlan($Result) {
 }
 function Set-StudioHealth($Result, [string]$Message) {
     $State.Ready=$true
+    $State.SpeechReady=$Result.speech_check -eq 'VERIFY_ON_USE'
+    $UI.SpeechStatus.Text=if($State.SpeechReady){'已配置 · 使用前校验'}elseif($Result.speech_check -eq 'REPAIR_REQUIRED'){'需重新核对文件'}else{'另需约 473 MiB'}
     $State.Media=($Result.preview_ready -eq $true -and $Result.preview_check -eq 'PREFLIGHT_REQUIRED')
     if (!$State.Media) {Reset-StudioConsent}
     $notes=@()
     if ($Result.preview_check -eq 'REPAIR_REQUIRED'){
         $notes+='试剪配置或程序未通过校验。可继续文字选段，请先修复试剪环境。'
     }
+    if ($Result.speech_check -eq 'REPAIR_REQUIRED') {$notes+='自动字幕组件需要修复。原有选段可继续。'}
     if ($Result.client_attention) {
         $notes+='以下客户端文件有改动或缺失，请核对后再启用。'+($Result.client_attention -join '、')
     }
     if ($notes.Count) {Show-StudioStatus ($notes -join ' ') -Problem}
     else {Show-StudioStatus $Message}
 }
+function Clear-StudioHandoff {
+    $State.Offer=$null
+    $UI.HandoffPrompt.Clear();$UI.HandoffTitle.Text='';$UI.HandoffNote.Text=''
+    $UI.CloseHandoff.Visibility='Collapsed'
+    $UI.CancelHandoff.Visibility='Visible'
+    $UI.HandoffPrompt.Visibility='Visible'
+    Reset-StudioConsent
+}
 function Complete-StudioTask([string]$Kind, $Result) {
     switch ($Kind) {
         'setup' {
             if (!$Result.config -or $Result.mcp -ne 'STATUS_CALL_PASSED') {throw 'setup'}
-            Set-StudioHealth $Result '安装和本机工具调用已通过。可直接开始选段，或接入已有的 Agent。'
+            $UI.RepairSpeech.IsChecked=$false
+            $notice=if($Result.speech_package -eq 'REPAIRED_WITH_BACKUP'){'自动字幕已修复。旧组件保留在工具目录中的 .backup 备份里。'}else{'安装和本机工具调用已通过。可直接开始选段，或接入已有的 Agent。'}
+            Set-StudioHealth $Result $notice
         }
         'check' {
             if ($Result.status -ne 'MCP_OK') {throw 'check'}
             Set-StudioHealth $Result ('本机 MCP 已连接，发现 '+$Result.tools.Count+' 个工具。外部客户端仍需自行启用和授权。')
+        }
+        'exercise' {
+            if($Result.status -ne 'EXERCISE_OK' -or !$Result.summary_match){throw 'exercise'}
+            $UI.RunId.Text=$Result.demo.run_id
+            $brief=($Result.demo.options | ForEach-Object { $_.option+' 版 '+$_.estimated_duration_sec+' 秒' }) -join '，'
+            $UI.RunStatus.Text='本机 '+$Result.transport+' 示例已实跑。'+$brief+'。同一编号回读一致，未请求在线模型。'
+            Show-StudioStatus '本机工具链已验证。外部客户端需自行执行下方指令，再核对其返回的编号。'
+        }
+        'receipt' {
+            if($Result.status -ne 'RECEIPT_MATCH' -or !$Result.summary_match){throw 'receipt'}
+            $UI.RunStatus.Text='回执与本机产物一致。'+$Result.transport+'  ·  '+($Result.calls -join ' → ')+'。无法仅凭回执确认外部客户端或模型身份。'
+            Show-StudioStatus '已回读本机任务、原稿与结果。独立审片需要单独派工。'
+        }
+        'transcribe' {
+            $s=$Result.speech
+            if(!$s -or $s.status -ne 'TRANSCRIPT_READY' -or $s.acl_cleanup -ne 'REVOKED'){throw 'asr'}
+            $picked=$State.SpeechFile
+            Set-StudioInput $s.inbox_file
+            $State.Speech=$s
+            $UI.RefreshSpeech.IsChecked=$false
+            $UI.FileLabel.Text=[IO.Path]::GetFileName($picked)+'  ·  自动字幕'
+            $label=if($s.cache -eq 'HIT'){'已复用上次自动识别稿'}else{'识别完成'}
+            $UI.TranscriptStatus.Text=('{0}　·　{1} 句　·　{2} 句优先核听。修订后请重新导入 SRT。' -f $label,$s.cues,$s.check_count)
+            $State.SpeechAudioOnly=[IO.Path]::GetExtension($picked) -notin @('.mp4','.mov','.mkv','.m4v','.webm')
+            if ($State.SpeechAudioOnly){
+                $UI.TranscriptStatus.Text+=' 仅录音。试剪请从视频识别，或核对时间轴后单独导入 SRT。'
+                Update-StudioActions
+            }else{Set-StudioMedia $picked}
+            if($Result.status -ne 'TRANSCRIPT_READY'){Set-StudioPlan $Result}
+            if($Result.status -eq 'PROPOSALS_READY'){Show-StudioStatus '两版选段已生成。先校对识别稿，再核对剪口与原声。'}
+            elseif($Result.plan_error){Show-StudioStatus '字幕和核听页已保存。选段未完成，稍后可点击「生成 A / B 方案」重试。' -Problem}
+            else{Show-StudioStatus '字幕已生成。可先校对并另存。请核对可用时长，调整目标后再选段。' -Problem}
+            $UI.Scroller.ScrollToTop()
         }
         'plan' {
             Set-StudioPlan $Result
@@ -382,12 +499,54 @@ function Complete-StudioTask([string]$Kind, $Result) {
                 Show-StudioStatus '新稿已另存，旧版本保留。请核对选段后重新确认本次试剪。'
             } else {Set-StudioPage Plan;Show-StudioStatus $UI.Counts.Text -Problem}
         }
+        'offer' {
+            if ($Result.status -ne 'PERMIT_READY' -or $Result.single_use -ne $true -or $Result.permit_id -cnotmatch '^[a-f0-9]{64}$'){throw 'offer'}
+            $cut=if($UI.OptB.IsChecked){'B'}else{'A'}
+            $State.Offer=@{id=$Result.permit_id;plan=$State.Plan.run_id;movie=$State.Movie;cut=$cut;claimed=$false}
+            $UI.HandoffTitle.Text='待交接　·　'+$cut+' 版　·　'+[IO.Path]::GetFileName($State.Movie)
+            $UI.HandoffNote.Text='全选下面的指令，手动交给一个已连接且可信的助手。许可仅限这一次。请勿公开。'
+            $UI.HandoffPrompt.Text='请在同一个 director-video 连接里先调用 studio_status，然后仅一次调用 studio_preview，permit_id 为 '+$Result.permit_id+' 。完成后用它返回的 run_id 调用 studio_summary，告诉我任务编号、技术检查和需本人复查的内容。禁止重试、代签、上传或发布。'
+            $UI.HandoffPrompt.SelectAll()
+            Show-StudioStatus '已备好指令，尚未执行。可先核对，未使用时可以撤回。'
+        }
+        {$_ -in @('follow','withdraw')} {
+            if ($Result.status -eq 'DRAFT_ONLY'){
+                $offer=$State.Offer
+                Clear-StudioHandoff
+                Complete-StudioTask preview $Result
+                if($State.Plan.run_id -ne $offer.plan -or $State.Movie -ne $offer.movie -or
+                    $UI.OptB.IsChecked -ne ($offer.cut -eq 'B')){
+                    Set-StudioStale
+                    Show-StudioStatus '已取回此前交给助手的版本。当前选择已变化。请从「上次审片页」核对。'
+                }else{
+                    Show-StudioStatus '已取回并核对本机试剪。可在「接入 Agent」另查同一连接的回执，仍需本人看听。'
+                }
+            }elseif($Result.status -eq 'WITHDRAWN'){
+                Clear-StudioHandoff
+                Show-StudioStatus '未使用的许可已撤回，原指令已失效。'
+            }elseif($Result.status -eq 'ALREADY_CLAIMED'){
+                $State.Offer.claimed=$true
+                $UI.HandoffTitle.Text='已领取　·　'+$Result.run_id
+                $UI.HandoffPrompt.Clear();$UI.HandoffPrompt.Visibility='Collapsed'
+                $UI.CancelHandoff.Visibility='Collapsed';$UI.CloseHandoff.Visibility='Visible'
+                $UI.HandoffNote.Text='已领取的许可不能撤回。任务可能仍在运行、已失败或未通过核验。请查看助手反馈，完成后再次取回。收起不会停止任务。'
+                Show-StudioStatus '未取得可验证的草稿。请勿重复试剪。'
+            }elseif($Result.status -eq 'WAITING_FOR_AGENT'){
+                Show-StudioStatus '许可尚未被领取。请先核对连接和指令，或撤回未用许可。'
+            }else{throw 'handoff'}
+        }
         'preview' {
             if ($Result.status -ne 'DRAFT_ONLY' -or !$Result.media_rendered) {throw 'preview'}
             $State.Stale=$false
             $State.Previous=$State.Now
             $State.Now=$Result
+            $UI.RunId.Text=$Result.run_id
             $UI.DraftLabel.Text='预览已生成　·　'+$Result.selected_option+' 版　/　'+$Result.frames+' 帧　/　原文硬字幕'
+            $review=$Result.technical_review
+            $UI.AuditLabel.Text=if($review){
+                $label=if($review.status -eq 'PASS'){'已测项通过'}elseif($review.status -eq 'REVIEW_ADVISORIES'){'有待核对项'}else{'部分证据不足'}
+                '自动审片　·　{0}。已比对 {1}/{2} 帧、{3} 处字幕，连续音量 {4} 秒。建议复查 {5} 项，未确定 {6} 项。' -f $label,$review.picture_frames,$review.total_frames,$review.caption_samples,$review.audio_seconds,$review.warning_count,$review.unknown_count
+            }else{'此版本没有新技术报告。'}
             Show-StudioStatus '已在本机完成隔离试剪。请完整看听，检查原声、画面与字幕。'
             Reset-StudioConsent
         }
@@ -406,13 +565,17 @@ function Complete-StudioTask([string]$Kind, $Result) {
     }
 }
 function Explain-StudioFailure($Code, $Result) {
+    if ($Code -match 'SPEECH_REPAIR_REQUIRED|SPEECH_RUNTIME_REQUIRED') {return '请在环境配置勾选「修复并备份旧版」，再选择下载或离线包。工作室会先验证新文件，保留旧版和所有字幕。'}
     if ($Result.message) {return $Result.message}
+    if ($Code -match 'NO_SPACE|DISK_SPACE|DISK_FULL') {return '本机空间不足。请为工具、模型和临时音频预留空间后重试。'}
     if ($Result.backup) {return ('原配置保留在 '+$Result.backup+'。请先关闭客户端，核对当前文件和备份，确认恢复后再检查配置。')}
+    if ($Code -match 'RECEIPT_MISSING') {return '这个编号没有本机回执。请核对工作目录和编号，并让助手在同一连接按下方顺序调用工具。'}
+    if ($Code -match 'RECEIPT_|SUMMARY_MISMATCH') {return '任务记录或文件与回执不符。请保留文件，核对编号和工作区，不要重复试剪。只测试连接时可另跑虚构示例。'}
     if ($Code -match 'CONFIG_BUSY') {return '配置被占用或上次操作未结束。请先核对备份与锁，参见 AGENT_CLIENTS.md。'}
     if ($Code -match 'CONFIG|UNSAFE_PATH|UNSUPPORTED|CONFLICT|BLOCKED') {return '请检查配置格式、同名项和路径。不要覆盖原配置。详情见 AGENT_CLIENTS.md。'}
     if ($Code -match 'PRIVATE_DIRECTORY_REQUIRED|LOCAL_VOLUME_REQUIRED|LINKED_PARTIAL') {return '请为 DVS_PORTABLE_ROOT 选择本机的独立目录，避开 Git、共享盘和链接。'}
     if ($Code -match 'HASH_MISMATCH|FILES_CHANGED|SIZE_MISMATCH|DIRECTORY_CHANGED') {return '校验未通过。请保留原件，使用完整 ZIP 或新的独立目录重新配置。'}
-    if ($Code -match 'DOWNLOAD_INTERRUPTED|OFFLINE_PACKAGE_MISSING') {return '下载中断或缓存不完整。重试可续传，也可选择包含两个完整压缩包的离线目录。'}
+    if ($Code -match 'DOWNLOAD_INTERRUPTED|OFFLINE_PACKAGE_MISSING') {return '下载中断或缓存不完整。重试可续传，也可选择包含对应组件的完整离线目录。'}
     if ($Code -match 'SETUP_BUSY') {return '工作室正在配置或目录不可写。请等待另一个窗口结束并检查权限。'}
     return '操作未完成。请检查文件、磁盘和目录权限，或在终端用 Setup.cmd 查看详细信息。'
 }
@@ -447,7 +610,7 @@ function Start-StudioTask([string]$Kind,[string[]]$Arguments,[string]$Notice,$Da
             $process.StandardInput.BaseStream.Write($raw,0,$raw.Length)
         }
         $process.StandardInput.Close()
-        $State.Busy=@{Process=$process;Stdout=$stdout;Stderr=$stderr;Kind=$Kind}
+        $State.Busy=@{Clock=[Diagnostics.Stopwatch]::StartNew();Notice=$Notice;Process=$process;Stdout=$stdout;Stderr=$stderr;Kind=$Kind}
         $UI.BusyBar.Visibility='Visible';$UI.Pages.IsEnabled=$false;$UI.Menu.IsEnabled=$false
         Show-StudioStatus $Notice
         $Timer.Start()
@@ -474,7 +637,7 @@ function Receive-StudioResult {
         } else { Complete-StudioTask $task.Kind $result }
     } catch {Show-StudioStatus '未收到完整的本机结果。请查看选段目录，避免重复试剪。' -Problem}
     finally {
-        if ($task.Kind -eq 'preview'){Reset-StudioConsent}
+        if ($task.Kind -in @('preview','offer')){Reset-StudioConsent}
         $task.Process.Dispose()
         $State.Busy=$null
         $UI.BusyBar.Visibility='Collapsed';$UI.Pages.IsEnabled=$true;$UI.Menu.IsEnabled=$true
@@ -488,7 +651,22 @@ function Start-StudioCheck {
 function Start-StudioInstall([string]$Mode,[string]$Cache='') {
     $params=@('-Mode',$Mode)
     if ($Cache){$params+=@('-Cache',$Cache)}else{$params+='-Download'}
+    if ($Mode -eq 'Speech' -and $UI.RepairSpeech.IsChecked){
+        $note='如已有语音组件损坏，将在替换前把原目录保留为同级的 .backup 备份。请先结束其他转录任务。继续修复？'
+        if ([Windows.MessageBox]::Show($Window,$note,'确认修复语音组件','YesNo','Question','No') -ne 'Yes'){return}
+        $params+='-RepairSpeech'
+    }
     Start-StudioTask setup $params '正在准备并校验工具，首次下载可能需要几分钟。请保留这个窗口。'
+}
+function Start-StudioTranscription([string]$File,[bool]$Refresh=$false) {
+    if(!$State.Ready -or !$State.Media -or !$State.SpeechReady -or $State.Busy){return}
+    if($UI.Duration.Text -notmatch '^[0-9]{1,5}$' -or [int]$UI.Duration.Text -lt 1 -or [int]$UI.Duration.Text -gt 86400){
+        Show-StudioStatus '请先填写 1 到 86400 之间的整数秒数。' -Problem;return
+    }
+    $State.SpeechFile=$File
+    $inputData=@{action='transcribe';media=$File;rights=$true;language=$UI.SpeechLanguage.SelectedItem.Tag;
+        option=if($UI.OptB.IsChecked){'B'}else{'A'};target=[int]$UI.Duration.Text;refresh=$Refresh}
+    Start-StudioTask transcribe @('portable','project') '正在校验并隔离识别原声。长访谈需要一些时间，已有相同识别稿时自动复用。' $inputData
 }
 function Start-StudioProject([string]$Op) {
     $inputData=@{action=$Op;option=if($UI.OptB.IsChecked){'B'}else{'A'}}
@@ -511,12 +689,20 @@ function Start-StudioProject([string]$Op) {
         if ($Op -eq 'revise') {
             $inputData.old=$UI.FindText.Text;$inputData.new=$UI.NewText.Text
             $notice='正在另存新稿，并重新检查剪口…'
-        } elseif ($Op -eq 'preview') {
+        } elseif ($Op -in @('preview','offer')) {
             if (!$UI.RenderOnce.IsEnabled){return}
+            if($Op -eq 'offer'){
+                if(!$UI.Offer.IsEnabled){return}
+                $question="把 "+$inputData.option+" 版的一次本机试剪许可交给你选择的助手？"+[Environment]::NewLine+
+                    $State.Movie+[Environment]::NewLine+"目标原声 "+$UI.Duration.Text+" 秒。仅生成指令。持有者可在当前工作区启动一次试剪。请只交给可信助手。"
+                if([Windows.MessageBox]::Show($Window,$question,'本人确认本次交接','YesNo','Question','No') -ne 'Yes'){return}
+                $inputData.handoff=$true
+            }
             $inputData.media=$State.Movie
+            if($State.Speech){$inputData.asr_source=$State.Speech.source_sha256}
             $inputData.rights=$UI.Rights.IsChecked
             $inputData.timing=$UI.Timing.IsChecked
-            $notice='正在核对本次许可，隔离试剪并检查产物。请等待权限回收，不要关闭窗口。'
+            $notice=if($Op -eq 'offer'){'正在核对原片、稿件和程序，准备一次性试剪指令。'}else{'正在核对本次许可，隔离试剪并检查产物。请等待权限回收，不要关闭窗口。'}
         } else {return}
     }
     Start-StudioTask $Op @('portable','project') $notice $inputData
@@ -530,11 +716,20 @@ function Set-StudioMedia([string]$File){
 }
 $Timer=New-Object Windows.Threading.DispatcherTimer
 $Timer.Interval=[TimeSpan]::FromMilliseconds(230)
-$Timer.Add_Tick({Receive-StudioResult})
+$Timer.Add_Tick({
+    if($State.Busy -and $State.Busy.Clock.Elapsed.TotalSeconds -ge 5){
+        $elapsed=$State.Busy.Clock.Elapsed
+        $UI.Message.Text=$State.Busy.Notice+('　已用 {0:00}:{1:00}' -f [int][math]::Floor($elapsed.TotalMinutes),$elapsed.Seconds)
+    }
+    Receive-StudioResult
+})
 $Window.Add_Closing({param($sender,$eventArgs)
     if ($State.Busy) {
         $eventArgs.Cancel=$true
         Show-StudioStatus '本次操作尚未结束。请等待它完成，避免留下未完成的安装或权限。' -Problem
+    }elseif($State.Offer -and !$State.Offer.claimed){
+        $warning='窗口仍有一份交给助手的许可。关闭后未用许可仍然有效，无法再从这个窗口撤回。是否仍要关闭？'
+        if([Windows.MessageBox]::Show($Window,$warning,'交接尚未结束','YesNo','Warning','No') -ne 'Yes'){$eventArgs.Cancel=$true;Set-StudioPage Preview}
     }
 })
 $UI.NavSetup.Add_Click({Set-StudioPage Setup})
@@ -545,17 +740,34 @@ $UI.GoPlan.Add_Click({Set-StudioPage Plan})
 $UI.GoPreview.Add_Click({Set-StudioPage Preview})
 $UI.InstallText.Add_Click({Start-StudioInstall Text})
 $UI.InstallMedia.Add_Click({Start-StudioInstall Preview})
-$UI.InstallOffline.Add_Click({
+$UI.InstallSpeech.Add_Click({
+    $note='选装自动字幕将从 GitHub 和 Hugging Face 下载约 473 MiB 的 Whisper 程序和模型。若未装试剪环境还需下载约 122 MiB。不会上传素材。是否继续？'
+    if ([Windows.MessageBox]::Show($Window,$note,'确认下载','YesNo','Question','No') -eq 'Yes'){Start-StudioInstall Speech}
+})
+function Select-StudioPackages([string]$Mode) {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog=New-Object Windows.Forms.FolderBrowserDialog
     $dialog.ShowNewFolderButton=$false
-    $dialog.Description='选择装有 Python 和 FFmpeg 两个原始 ZIP 的普通本地文件夹'
-    try {if($dialog.ShowDialog() -eq 'OK'){Start-StudioInstall Preview $dialog.SelectedPath}}
+    $dialog.Description=if($Mode -eq 'Speech'){'选择装有 Python、FFmpeg、Whisper 三个 ZIP 和 ggml-small.bin 的本机目录'}else{'选择装有 Python 和 FFmpeg 两个原始 ZIP 的普通本地文件夹'}
+    try {if($dialog.ShowDialog() -eq 'OK'){Start-StudioInstall $Mode $dialog.SelectedPath}}
     finally {$dialog.Dispose()}
-})
+}
+$UI.InstallOffline.Add_Click({Select-StudioPackages Preview})
+$UI.OfflineSpeech.Add_Click({Select-StudioPackages Speech})
 $UI.CheckInstall.Add_Click({Start-StudioCheck})
 $UI.CheckMcp.Add_Click({Start-StudioCheck})
-$UI.Client.Add_SelectionChanged({Show-StudioClient})
+$UI.Client.Add_SelectionChanged({$UI.RunId.Clear();$UI.RunStatus.Text='';Show-StudioClient})
+$UI.RunId.Add_TextChanged({$UI.RunStatus.Text='';Update-StudioActions})
+$UI.Exercise.Add_Click({
+    $mode=if($UI.Client.SelectedItem.Tag -eq 'deepseek'){'deepseek'}else{'mcp'}
+    $UI.RunId.Clear();$UI.RunStatus.Text=''
+    Start-StudioTask exercise @('portable','check-agents','--exercise',$mode) '正在用虚构示例实跑，随后回读同一个任务…'
+})
+$UI.VerifyRun.Add_Click({
+    if($UI.RunId.Text -cnotmatch '^[0-9a-f]{20}$'){return}
+    $UI.RunStatus.Text=''
+    Start-StudioTask receipt @('portable','check-agents','--verify-run',$UI.RunId.Text) '正在只读核对回执、输入与本机结果…'
+})
 $UI.CheckClient.Add_Click({
     Show-StudioClient
     Start-StudioTask connect @('portable','connect',$UI.Client.SelectedItem.Tag) '只检查配置，不会写入。'
@@ -574,6 +786,17 @@ $UI.OpenClient.Add_Click({
 })
 $UI.OpenInbox.Add_Click({Open-StudioItem (Join-Path $State.Layout.workspace 'inbox')})
 $UI.OpenRuns.Add_Click({Open-StudioItem (Join-Path $State.Layout.workspace 'runs')})
+$UI.GoSpeech.Add_Click({Set-StudioPage Setup})
+$UI.ChooseSpeech.Add_Click({
+    $file=Select-StudioFile '音视频原片|*.mp4;*.mov;*.m4v;*.mkv;*.webm;*.wav;*.mp3;*.m4a;*.flac'
+    if(!$file){return}
+    $note='确认你有权在本机识别这份音视频？将离线生成原文字幕、核听页和选段建议，保存在本机。不会上传或自动渲染。'+[Environment]::NewLine+$file
+    if ([Windows.MessageBox]::Show($Window,$note,'确认本机识别','YesNo','Question','No') -eq 'Yes'){
+        Start-StudioTranscription $file $UI.RefreshSpeech.IsChecked
+    }
+})
+$UI.ListenSpeech.Add_Click({if($State.Speech){Open-StudioItem $State.Speech.listen}})
+$UI.SeeSrt.Add_Click({if($State.Speech){Open-StudioItem ([IO.Path]::GetDirectoryName($State.Speech.archive))}})
 $UI.PickFile.Add_Click({
     $file=Select-StudioFile '文字稿|*.srt;*.json;*.txt'
     if($file){Set-StudioInput $file}
@@ -606,6 +829,16 @@ foreach($control in @($UI.Rights,$UI.Timing)){
     $control.Add_Unchecked({Update-StudioActions})
 }
 $UI.RenderOnce.Add_Click({Start-StudioProject preview})
+$UI.Offer.Add_Click({Start-StudioProject offer})
+$UI.ReadHandoff.Add_Click({
+    if($State.Offer){Start-StudioTask follow @('portable','project') '正在只读核对试剪结果…' @{action='follow';permit_id=$State.Offer.id}}
+})
+$UI.CancelHandoff.Add_Click({
+    if($State.Offer -and !$State.Offer.claimed){Start-StudioTask withdraw @('portable','project') '正在撤回未使用的许可…' @{action='withdraw';permit_id=$State.Offer.id}}
+})
+$UI.CloseHandoff.Add_Click({
+    if($State.Offer.claimed){Clear-StudioHandoff;Update-StudioActions;Show-StudioStatus '记录仍保留在任务目录中。'}
+})
 $UI.Revise.Add_Click({Start-StudioProject revise})
 $UI.SeePreview.Add_Click({Open-StudioItem (Find-StudioOutput $State.Now 'review_html')})
 $UI.SeeVideo.Add_Click({Open-StudioItem (Find-StudioOutput $State.Now 'video')})

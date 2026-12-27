@@ -21,7 +21,8 @@ ENTRIES = {'director':'modules/video-director-agent/director.py',
            'p0':'tools/video_workflow.py',
            'media-demo':'tools/studio_media_demo.py',
            'interview-draft':'tools/studio_interview_draft.py',
-           'preview-review':'tools/studio_preview_evidence.py'}
+           'preview-review':'tools/studio_preview_evidence.py',
+           'transcribe':'tools/studio_speech_worker.py'}
 
 def asr_environment(config, outer_timeout):
     timeout=config.get('asr_timeout_seconds',600)
@@ -128,7 +129,8 @@ def main():
     if not 1 <= a.timeout <= 1800 or not 256 <= a.memory_mib <= 4096:
         raise ValueError('Invalid bounded time or memory budget')
     asr=asr_environment(c,a.timeout)
-    preview=a.component=='interview-draft'
+    speech=a.component=='transcribe'
+    preview=a.component=='interview-draft' or speech
     paths,issues=runtime_layout(c,verify_files=not a.isolated_worker,preview=preview)
     if issues:
         raise ValueError(f'{config}: ' + ' | '.join(issues) + ' Run start-studio.ps1 doctor.')
@@ -136,6 +138,12 @@ def main():
     vendor=paths.get('reviewer_runtime')
     lock=paths['heavy_lock']
     whisper=absolute_path(c,'whisper_runtime') or runtime/'whisper'
+    if speech:
+        from studio_speech_runtime import location as speech_location, VERSION
+        # The outer process verifies each ancestor. The restricted worker
+        # receives the named package tree, not permission to inspect the drive.
+        whisper = (config.parent.parent.parent / VERSION if a.isolated_worker
+                   else speech_location(config.parent))
     scratch=None if preview else paths['ascii_media_work']/hashlib.sha256(str(output).encode('utf-8')).hexdigest()[:20]
     if scratch and not str(scratch).isascii(): raise ValueError('ASR task scratch must use an ASCII path')
     if a.isolated_worker:
@@ -171,15 +179,16 @@ def main():
                 Path(os.environ[key]).mkdir(exist_ok=True)
         os.environ['VIDEO_SOURCE_REVIEW_ROOT']=str(output/'reviewer-jobs')
         os.environ['VIDEO_SOURCE_REGISTRY']=str(output/'source_registry.json')
-        if a.component=='media-demo':
+        if speech or a.component=='media-demo':
             os.environ.pop('VIDEO_SOURCE_REGISTRY_FALLBACK',None)
         elif c.get('source_registry'):
             os.environ['VIDEO_SOURCE_REGISTRY_FALLBACK']=c['source_registry']
-        if not preview and (whisper/'models/ggml-small.bin').is_file() and (whisper/'bin/whisper-cli.exe').is_file():
+        if (not preview or speech) and (whisper/'models/ggml-small.bin').is_file() and (whisper/'bin/whisper-cli.exe').is_file():
             os.environ['VIDEO_WHISPER_CLI']=str(whisper/'bin/whisper-cli.exe')
             os.environ['VIDEO_WHISPER_MODEL']=str(whisper/'models/ggml-small.bin')
             os.environ.update(asr)
-            os.environ['VIDEO_ASR_WORK_ROOT']=str(scratch)
+            if scratch:
+                os.environ['VIDEO_ASR_WORK_ROOT']=str(scratch)
         (output/'temp').mkdir(exist_ok=True)
         os.environ['VIDEO_DIRECTOR_INDEX_ONLY']='1'
         os.environ.update(offline_environment())
@@ -191,6 +200,21 @@ def main():
         sys.argv=[str(entry),*a.args]
         runpy.run_path(str(entry),run_name='__main__')
         return 0
+    if speech:
+        from studio_agent_preview import _local, _sha
+        from studio_speech_runtime import verify
+        from studio_speech_worker import LANGUAGES
+        if (len(a.media)!=1 or a.write_job or len(a.args)!=4 or
+                a.args[0]!='--language' or a.args[1] not in LANGUAGES or a.args[2]!='--source-sha256'):
+            raise ValueError('Use the portable transcribe entry with exactly one local file.')
+        speech_input=_local(a.media[0])
+        if (_local(a.output_root, directory=True) != output or any(output.iterdir()) or
+                output.parent!=config.parent/'transcripts' or config.name!='preview.json' or
+                not output.name.startswith('asr-') or speech_input.is_relative_to(output) or
+                speech_input.is_relative_to(code) or code!=ROOT or _sha(speech_input)!=a.args[3]):
+            raise ValueError('SPEECH_INPUT_CHANGED')
+        verify(whisper)
+        os.environ['VIDEO_IMPORT_SOURCE']=str(speech_input)
     if a.component=='preview-review':
         from studio_preview_evidence import attachments
         if len(a.media)!=2 or a.write_job or a.args or not os.environ.get('CODEX_THREAD_ID'):
@@ -227,28 +251,29 @@ def main():
         '--cwd',str(code),'--timeout',str(a.timeout),'--memory-mib',str(a.memory_mib)]
     if vendor: command+=['--read-tree',str(vendor/'vendor')]
     if scratch: command+=['--write-tree',str(scratch)]
-    # Grant only the selected profile and its applicable rule packs, never all memory/assets.
-    from studio_profiles import selected, read as profile_read, confined
-    if a.component=='media-demo':
-        os.environ['VIDEO_DIRECTOR_HOME']=str(output/'demo-home')
-    settings=profile_home()/'settings.json'
-    # Only the compact history metadata enters isolated production, not legacy media trees.
-    work_index=profile_home()/'works_index.json'
-    if work_index.is_file(): command+=['--read',str(work_index)]
-    if settings.is_file():
-        command+=['--read',str(settings)]
-        current=selected()
-        command+=['--read',str(current)]
-        from studio_profiles import context as profile_context
-        needed=set()
-        for mode in ('documentary','image-to-video'):
-            needed.update(r['id'] for r in profile_context(mode=mode,role='reviewer',phase='review')['loaded_rules'])
-        for item in profile_read(current).get('rule_index',[]):
-            if item['id'] in needed: command+=['--read',str(confined(profile_home(),item['path']))]
-    if not preview and whisper.is_dir(): command+=['--read-tree',str(whisper)]
+    if not speech:
+        # Grant only the selected profile and its applicable rule packs, never all memory/assets.
+        from studio_profiles import selected, read as profile_read, confined
+        if a.component=='media-demo':
+            os.environ['VIDEO_DIRECTOR_HOME']=str(output/'demo-home')
+        settings=profile_home()/'settings.json'
+        # Only the compact history metadata enters isolated production, not legacy media trees.
+        work_index=profile_home()/'works_index.json'
+        if work_index.is_file(): command+=['--read',str(work_index)]
+        if settings.is_file():
+            command+=['--read',str(settings)]
+            current=selected()
+            command+=['--read',str(current)]
+            from studio_profiles import context as profile_context
+            needed=set()
+            for mode in ('documentary','image-to-video'):
+                needed.update(r['id'] for r in profile_context(mode=mode,role='reviewer',phase='review')['loaded_rules'])
+            for item in profile_read(current).get('rule_index',[]):
+                if item['id'] in needed: command+=['--read',str(confined(profile_home(),item['path']))]
+    if (not preview or speech) and whisper.is_dir(): command+=['--read-tree',str(whisper)]
     if vendor and (vendor/'vlm-policy.json').is_file(): command+=['--read',str(vendor/'vlm-policy.json')]
     registry=Path(c['source_registry']) if c.get('source_registry') else None
-    if a.component!='media-demo' and registry and registry.is_file(): command+=['--read',str(registry)]
+    if not speech and a.component!='media-demo' and registry and registry.is_file(): command+=['--read',str(registry)]
     for raw in a.write_job:
         job=Path(raw).resolve(strict=True)
         manifest=job/'job_manifest.json'
@@ -268,7 +293,7 @@ def main():
         '--isolated-worker','--config',str(config),'--code-root',str(code),
         '--output-root',str(output),'--timeout',str(a.timeout),
         '--memory-mib',str(a.memory_mib),a.component,*a.args]
-    if a.component not in {'media-demo','interview-draft','preview-review'}:
+    if a.component not in {'media-demo','interview-draft','preview-review','transcribe'}:
         return subprocess.call(command)
     # Keep the launch receipt intact and surface the worker's own outcome.
     _launch_attempted = True
@@ -292,7 +317,7 @@ def main():
         lines = log.read_text('utf-8', errors='replace').splitlines()
         if ok:
             result = json.loads(lines[-1])
-            expected = {'media-demo':'PASS','interview-draft':'DRAFT_ONLY','preview-review':'PILOT_TASK_READY'}[a.component]
+            expected = {'media-demo':'PASS','interview-draft':'DRAFT_ONLY','preview-review':'PILOT_TASK_READY','transcribe':'TRANSCRIPT_READY'}[a.component]
             if result.get('status') != expected:
                 raise ValueError('Worker did not finish validation')
             receipt['result'] = result

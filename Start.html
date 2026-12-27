@@ -147,7 +147,7 @@ footer .links{font-size:13px;gap:14px}
 </header>
 <section class="hero">
   <div>
-    <div class="mono eyebrow">R19　/　Windows x64</div>
+    <div class="mono eyebrow">R20　/　Windows x64</div>
     <h1>双击 <span>Studio.cmd</span></h1>
     <p>在 GitHub 选择 <b>Code → Download ZIP</b>。右键压缩包，选择「全部解压」，再到解压后的文件夹里双击 <b>Studio.cmd</b>，打开中文工作室。</p>
     <p class="muted">第一次使用，先在窗口里配置工具。打不开窗口时，可双击 <b>Setup.cmd</b>，用备用控制台配置。</p>
@@ -207,7 +207,7 @@ footer .links{font-size:13px;gap:14px}
     <div>
       <section class="panel" id="setup" aria-labelledby="setup-title">
         <h3 id="setup-title">选一种环境，点窗口里的下载按钮</h3>
-        <p class="muted">用普通 Windows 账户即可。两种环境都能在本机选段、接入 Agent。</p>
+        <p class="muted">用普通 Windows 账户即可。已有字幕就选试剪，没有字幕可直接选自动字幕。</p>
         <div class="install">
           <div><strong>下载并配置试剪环境</strong><small>要看带字幕的 MP4，选这一项。包含 Python、FFmpeg 和 ffprobe。</small></div>
           <span class="mono">约 122 MiB</span>
@@ -216,10 +216,14 @@ footer .links{font-size:13px;gap:14px}
           <div><strong>下载并配置文字环境</strong><small>只比较两版文字方案，选这一项。仅下载 Python，以后可补装试剪工具。</small></div>
           <span class="mono">约 13 MiB</span>
         </div>
-        <p class="note">下载来自 python.org、Gyan.dev 或 GitHub GyanD，校验后解压。配置完成会测试本机工具。首次试剪还要通过离线隔离检查。这里不安装转录模型、外部客户端或完整制作环境。</p>
+        <div class="install">
+          <div><strong>选装自动字幕</strong><small>没有文字稿时选这一项。先配好试剪环境，再加装 Whisper small。原声在本机识别。</small></div>
+          <span class="mono">另需 473 MiB</span>
+        </div>
+        <p class="note">下载来自 python.org、Gyan.dev 或 GitHub GyanD。选装语音时另从 GitHub ggml-org 和 Hugging Face 获取程序和模型。校验后测试本机工具。第一次试剪或识别还会检查离线隔离。外部客户端和独立审片团队另行配置。</p>
         <details><summary>已有离线 ZIP，或只能用 Setup.cmd</summary>
           <p>将 <code>python-3.14.11-embed-amd64.zip</code> 和 <code>ffmpeg-9.0.2-essentials_build.zip</code> 原样放在同一个本地文件夹。点「从本机 ZIP 配置」并选择该文件夹。工作室源码 ZIP 不能代替这两个工具包。</p>
-          <p>在备用控制台 <b>Setup.cmd</b> 中，输入 1 下载试剪工具，2 下载文字工具，3 指定离线文件夹，0 取消。配置后可重新打开 Studio.cmd，或用下方命令生成器。</p>
+          <p>在备用控制台 <b>Setup.cmd</b> 中，输入 1 下载试剪工具，2 下载文字工具，3 指定离线文件夹，4 下载试剪与语音工具，5 从离线包配置全部四个文件，0 取消。选 5 时需在两个 ZIP 旁另放 <code>whisper-bin-x64.zip</code> 和 <code>ggml-small.bin</code>。配置后可重新打开 Studio.cmd，或用下方命令生成器。</p>
         </details>
         <details><summary>工具和文件保存在哪里？</summary>
           <p>默认保存在 <code>%LOCALAPPDATA%\DirectorVideoStudio\r19</code>，不修改系统 PATH。每个解压位置有独立配置和工作区。移动源码后需在新位置重新配置。点「检查本机连接」可复查本机工具。</p>
@@ -244,10 +248,10 @@ footer .links{font-size:13px;gap:14px}
         <p id="client-confirm"></p>
         <div class="prompt" aria-label="客户端试用语">
           <strong>接入后，在客户端里试一句</strong>
-          <p id="prompt">调用 studio_demo，比较 A、B 两版的时长，告诉我在哪里看结果。</p>
+          <p id="prompt">在同一连接先调用 studio_status，再调用 studio_demo，用返回的 run_id 调用 studio_summary。核对两版时长、复听点和文件位置，给我 20 位任务编号。只用虚构示例。</p>
           <div class="row"><button type="button" class="light" id="copy-prompt">复制试用语</button><span role="status" id="prompt-status"></span></div>
         </div>
-        <p class="note">请在客户端里批准工具权限，确认能收到调用结果。本机 MCP 通过只说明本机工具可用。使用自己的材料时，在窗口点「打开收件箱」，放入文字稿，只告诉 Agent 文件名。外部客户端可能把对话和工具结果发给模型，请先核对数据权限。</p>
+        <p class="note">请在客户端里批准工具权限，确认能收到调用结果。点击「实跑示例」可检查本机工具。要复查助手的工作，把它返回的 20 位任务编号填到「核对回执」。回执无法证明客户端身份。使用自己的材料时，在窗口点「打开收件箱」，放入文字稿，只告诉 Agent 文件名。外部客户端可能把对话和工具结果发给模型，请先核对数据权限。</p>
         <button type="button" class="next" data-next="plan">看访谈选段步骤 →</button>
       </section>
       <section class="panel" id="plan" aria-labelledby="plan-title" hidden>
@@ -258,6 +262,7 @@ footer .links{font-size:13px;gap:14px}
           <li>点「比较两版剪法」，对照 A 版顺叙和 B 版重组。点跳剪位置，读一读前后原话。</li>
         </ol>
         <h3>换成自己的访谈</h3>
+        <p>只有音视频时，先选装自动字幕。在「访谈选段」设目标时长，选择语言，点「从音视频识别」。请用单一音轨的本机素材。识别后点「校对字幕」，选回同一原片，点击标记逐句复听。改完字另存 SRT，再回窗口导入。</p>
         <p>点「选择文件」或拖入一份 UTF-8 的 SRT、JSON 或 TXT。填写希望保留的原声秒数，再次生成方案。工作室只保存副本，点「选段文件」可查看本次记录。</p>
         <p class="note">文件最多 1 MiB、4096 段。无时间码的文字只做分析。准备试剪时，请使用与原片对应的带时间码文字稿，别把示例配到自己的原片上。</p>
         <button type="button" class="next" data-next="preview">看试剪与修订步骤 →</button>
@@ -268,7 +273,7 @@ footer .links{font-size:13px;gap:14px}
         <ol>
           <li>点「选择试剪版本」，选 A 或 B，再点「选择原片」。可先点「核对选段」。</li>
           <li>本人核实有权试剪、文字稿和原片起点及时间轴一致后，勾选两项确认，点「授权一次并试剪」。等操作结束再关闭窗口。</li>
-          <li>点「打开审片页」或「本次 MP4」，完整看听原声、剪口和字幕。这里生成带原文字幕的草稿，仍需本人审片。</li>
+          <li>查看逐帧、字幕采样和连续音量的检查摘要。点「打开审片页」定位需要核听的地方，对照原片，然后完整看听。这里生成带原文字幕的草稿，仍需本人审片。</li>
         </ol>
         <h3>只改一处 SRT 字幕</h3>
         <p>在「修订一处 SRT 字幕」中输入只出现一次的原文和替换文字，点「另存并更新选段」。旧稿保留。核对新方案后，重新确认试剪，再用「上次 MP4」对照。</p>

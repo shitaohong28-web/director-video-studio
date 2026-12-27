@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -16,6 +15,7 @@ if str(TOOLS) not in sys.path:
 import studio_agent as bridge
 import studio_agent_preview as preview
 from studio_clients import server_spec
+import studio_client_check as client
 
 # Original fictional exercise. No media, provider, public figure or personal data.
 EXAMPLE = (
@@ -40,24 +40,35 @@ def sample():
 
 
 def rpc(workspace, name, arguments):
-    """Issue an actual local MCP request. No external client settings are evaluated."""
-    spec = server_spec(workspace)
-    messages = [
-        {"id": 1, "method": "initialize", "params": {
-            "protocolVersion": bridge.VERSIONS[0], "capabilities": {},
-            "clientInfo": {"name": "director-desktop", "version": "1"}}},
-        {"method": "notifications/initialized"},
-        {"id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
-    ]
-    wire = b"".join((json.dumps(dict(m, jsonrpc="2.0")) + "\n").encode() for m in messages)
-    # The sandbox launcher manages the media timeout and always revokes its ACLs.
-    result = subprocess.run([spec["command"], *spec["args"]], input=wire, capture_output=True,
-                            check=True, timeout=None if name == "studio_preview" else 135)
-    frames = [bridge._decode(line) for line in result.stdout.splitlines()]
-    if ([frame["id"] for frame in frames] != [1, 2]
-            or frames[0]["result"]["protocolVersion"] != bridge.VERSIONS[0]):
-        raise ValueError("Handshake failed.")
-    return frames[1]["result"]["structuredContent"]
+    """The window is a real local client. Never retry a claim or issue a second grant."""
+    created = None
+    try:
+        with client._mcp(server_spec(workspace), timeout=135, desktop=True) as call:
+            if name == "studio_summary":
+                return call(name, arguments)
+            if name not in ("studio_plan", "studio_preview"):
+                bridge._invalid()
+            if not client._ready(call("studio_status", {})):
+                raise bridge.Refused("WORKSPACE_NOT_READY", "请先检查个人工作目录和工具配置。")
+            value = call(name, arguments)
+            if "error" in value:
+                return value
+            created = value["run_id"]
+            query = {"run_id": created}
+            bridge._validate("studio_summary", query)
+            summary = call("studio_summary", query)
+            if client._digest(value) != client._digest(summary):
+                raise client.CheckFailed("SUMMARY_MISMATCH")
+            return summary
+    except (ValueError, OSError, TimeoutError, subprocess.SubprocessError) as exc:
+        if name == "studio_preview":
+            result = {"error": "PREVIEW_READBACK_FAILED",
+                      "message": "无法核对这次试剪。请先检查「所有记录」，不要重新领取或重复试剪。"}
+            if isinstance(created, str) and re.fullmatch(bridge.RUN_PATTERN, created):
+                result["run_id"] = created
+                result["message"] += " 任务编号 " + created
+            return result
+        raise bridge.Refused("SESSION_FAILED", "本机连接或任务回读未完成，请检查工作区和工具版本。") from exc
 
 
 def save_inbox(root, raw, suffix):
@@ -122,9 +133,67 @@ def revise(raw, old, new):
     return "".join(lines).encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
 
 
+def _follow_handoff(root, permit, *, withdraw=False):
+    """Operator-only. The same exclusive marker atomically resolves use versus withdrawal."""
+    import hmac
+    if not isinstance(permit, str) or not re.fullmatch(bridge.PERMIT_PATTERN, permit):
+        bridge._invalid()
+    folder = root / ".permits"
+    bridge._plain(folder, directory=True)
+    payload = bridge._read(folder / (permit + ".json"), preview.PERMIT_LIMIT)
+    if not hmac.compare_digest(preview._signature(folder, payload), permit):
+        bridge._invalid()
+    doc = bridge._decode(payload)
+    if doc["version"] != 1 or doc["workspace"] != str(root):
+        bridge._invalid()
+    marker = folder / (permit + ".used")
+    if withdraw:
+        try:
+            preview._exclusive(marker, b"WITHDRAWN")
+        except FileExistsError:
+            pass
+    try:
+        claimed = bridge._read(marker, 64).decode("ascii")
+    except FileNotFoundError:
+        return {"status": "WAITING_FOR_AGENT"}
+    if claimed == "WITHDRAWN":
+        return {"status": "WITHDRAWN"}
+    if not re.fullmatch("[a-f0-9]{20}", claimed):
+        bridge._invalid()
+    result = bridge.dispatch("studio_summary", {"run_id": claimed}, root)
+    if (result.get("status") == "DRAFT_ONLY" and result.get("run_id") == claimed
+            and result.get("selected_option") == doc["plan"]["option"] and result.get("final") is False
+            and result.get("acl_cleanup") == "REVOKED" and result.get("human_approval") is False):
+        if not preview.verify_preview_binding(root, claimed, doc):
+            raise bridge.Refused("HANDOFF_CHANGED", "返回的试剪与授权时的原片、字幕或方案不一致。")
+        return result
+    return {"status": "ALREADY_CLAIMED", "run_id": claimed}
+
+
 def project(workspace, request):
     root = bridge._workspace(workspace)
     op = request["action"]
+    if op in ("follow", "withdraw"):
+        return _follow_handoff(root, request["permit_id"], withdraw=op == "withdraw")
+    if op == "transcribe":
+        from studio_speech import transcribe
+        target = request["target"]
+        if type(target) is not int or not 1 <= target <= 86400 or request["option"] not in ("A", "B"):
+            bridge._invalid()
+        speech = transcribe(root, request["media"], consent=request.get("rights"),
+                            language=request.get("language", "auto"), refresh=request.get("refresh", False))
+        plan = {"transcript": speech["source_name"], "target_duration_sec": target,
+                "option": request["option"]}
+        try:
+            report = rpc(root, "studio_plan", plan)
+            if not isinstance(report, dict) or ("status" not in report and "error" not in report):
+                raise ValueError("Missing plan")
+        except (bridge.Refused, OSError, ValueError, TypeError, KeyError, IndexError,
+                AttributeError, RecursionError, subprocess.SubprocessError):
+            report = {"error": "PLAN_UNAVAILABLE"}
+        if "error" in report:
+            return {**speech, "speech": dict(speech), "plan_error": report["error"]}
+        return {**report, "speech": speech, "source_name": speech["source_name"]}
     if op in ("plan", "sample"):
         if op == "sample":
             raw, suffix = sample(), ".srt"
@@ -139,21 +208,26 @@ def project(workspace, request):
         # Changing the budget must not silently return to the external/original SRT.
         _, name, raw = previous(root, request)
         target, suffix = request["target"], Path(name).suffix
-    elif op in ("preview", "revise"):
+    elif op in ("preview", "offer", "revise"):
         target, name, raw = previous(root, request)
-        if op == "preview":
+        if op in ("preview", "offer"):
+            if op == "offer" and request.get("handoff") is not True:
+                raise bridge.Refused("HANDOFF_CONSENT_REQUIRED", "请本人确认本次向助手提供一次试剪许可。")
             if request.get("rights") is not True or request.get("timing") is not True:
                 raise bridge.Refused("CONSENT_REQUIRED", "请亲自核实本次试剪权限与原片时间轴。")
             media = preview._local(request["media"])
             if media.suffix.lower() not in (".mp4", ".mov", ".mkv", ".m4v", ".webm"):
                 bridge._invalid()
+            if "asr_source" in request and request["asr_source"] != preview._sha(media):
+                raise bridge.Refused("SPEECH_INPUT_CHANGED", "原片已经更换，请用与自动字幕匹配的素材重试。")
             issued = preview.issue_cli([
                 "--workspace", str(root), "--media", str(media), "--transcript", name,
                 "--option", request["option"], "--target-duration-sec", str(target),
                 "--rights-basis", "操作者在本机窗口确认有权使用选定原片，仅本次隔离试剪。",
                 "--timebase-evidence", "操作者在本机窗口确认本次转录与所选原片起点及时间轴相同。",
-            ])
-            if "error" in issued:
+            ], expected_transcript_sha256=hashlib.sha256(raw).hexdigest(),
+               expected_media_sha256=request.get("asr_source"))
+            if "error" in issued or op == "offer":
                 return issued
             return rpc(root, "studio_preview", {"permit_id": issued["permit_id"]})
         if not name.endswith(".srt"):

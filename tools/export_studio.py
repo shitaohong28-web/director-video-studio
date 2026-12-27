@@ -63,6 +63,10 @@ FILES += ['Setup.cmd','Studio.cmd','prepare-studio.ps1','AGENT_CLIENTS.md',
           'tools/studio_connect.py','tools/studio_portable.py','tools/studio_desktop.py','tools/studio_window.ps1',
           'tools/test_r19_agent.py','tools/test_r19_agent_preview.py','tools/test_r19_connect.py',
           'tools/test_r19_portable.py','tools/test_r19_desktop.py']
+FILES += ['tools/studio_speech_runtime.py','tools/speech-lock.json','tools/studio_speech_worker.py',
+          'tools/studio_speech.py','tools/studio_speech_view.py','tools/studio_client_check.py',
+          'tools/studio_preview_audit.py','tools/test_r20_clients.py','tools/test_r20_preview_audit.py',
+          'tools/test_r20_speech.py']
 PUBLIC_NAMES={'README.public.md':'README.md','public.gitignore':'.gitignore'}
 DIRS=[]  # New files require explicit source review; never recursively export user additions.
 ALLOWED_SUFFIX={'.py','.json','.md','.toml','.mjs','.ps1','.html','.css','.js'}

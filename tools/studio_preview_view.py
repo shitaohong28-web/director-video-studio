@@ -16,11 +16,7 @@ def _rms(pcm):
     return round(10*math.log10(max(1e-12,sum(x*x for x in pcm)/len(pcm))), 2)
 
 
-def short_turns(source, movie, plan, runs, fps):
-    """Inspect brief original turns even when a subtitle has since been regrouped."""
-    from t19_content_sync import _decode_mono_f32_pcm, _cross_correlate_lag_ms
-    from media_policy import require_isolated
-    require_isolated()
+def short_spans(plan, runs, fps):
     spans = [(F(r["program_frame"])/fps, F(r["program_frame"]+r["out_frame"]-r["in_frame"])/fps,
               F(r["in_frame"]-r["program_frame"])/fps) for r in runs]
     eligible = []
@@ -28,11 +24,23 @@ def short_turns(source, movie, plan, runs, fps):
         a,b = (F(str(turn[k])) for k in ("start","end"))
         if F(1,4) <= b-a <= 1:
             eligible.append((a,b))
-    observations = []
+    windows = []
     for start,stop in sorted(eligible, key=lambda x:x[1]-x[0])[:48]:
         row = next((s for s in spans if s[0]<=start and stop<=s[1]), None)
         if not row:
             continue
+        windows.append((start,stop,row))
+    return len(eligible), windows
+
+
+def short_turns(source, movie, plan, runs, fps):
+    """Inspect brief original turns even when a subtitle has since been regrouped."""
+    from t19_content_sync import _decode_mono_f32_pcm, _cross_correlate_lag_ms
+    from media_policy import require_isolated
+    require_isolated()
+    eligible, windows = short_spans(plan,runs,fps)
+    observations = []
+    for start,stop,row in windows:
         a,b = max(start-1,row[0]), min(stop+1,row[1])
         block = _decode_mono_f32_pcm(movie, float(a), float(b-a), rate=RATE)
         i,j = round((start-a)*RATE), round((stop-a)*RATE)
@@ -49,8 +57,72 @@ def short_turns(source, movie, plan, runs, fps):
             lag, corr = _cross_correlate_lag_ms(reference,block[i:j],rate=RATE)
             result.update(source_dbfs=_rms(reference), lag_ms=lag, corr=corr)
         observations.append(result)
-    return {"eligible":len(eligible),"measured":len(observations),"items":observations,
+    return {"eligible":eligible,"measured":len(observations),"items":observations,
             "limit":"At most 48 shortest continuous 0.25–1 s turns. Level is not speech recognition."}
+
+
+def subtitle_audit(plan, fps):
+    settings = (plan.get("chunk_cache") or {}).get("render_settings") or {}
+    wide = settings.get("width",0) > 0 and settings["width"]*9 == settings.get("height",0)*16
+    limit = 24 if plan.get("caption_layout")=="zh_above_en_v1" else 19 if wide else 18
+    return audit_subtitles(None, plan, max_units_per_line=limit, fps=float(fps))
+
+
+_LABELS = {
+    "LEVEL_UNMEASURED":"音量样本不完整", "POSSIBLE_DROPOUT":"短暂缺声风险",
+    "LEVEL_DROP":"音量明显降低", "PEAK_RISK":"峰值偏高", "QUIET_CAPTION":"有字幕的低声段",
+    "QUIET_TURN":"低声短句", "SYNC_UNMEASURED":"声音对照待复核", "PICTURE_UNMEASURED":"画面对照待复核",
+    "LOW_PREVIEW_LUMA":"画面较暗", "RAPID_CHANGE":"画面变化较快", "SUBTITLE_GAP":"短暂字幕空隙",
+    "SUBTITLE_TRUNCATED_TRAILING":"核对句尾", "BRIEF_CAPTION":"短字幕", "SUBTITLE_LINE_COUNT_EXCEEDED":"字幕行数",
+    "SUBTITLE_LINE_WIDTH_EXCEEDED":"字幕宽度", "SUBTITLE_CPS_EXCEEDED":"阅读速度",
+    "SUBTITLE_CROSSES_CUT_BOUNDARY":"跨剪口字幕", "SHORT_SHOT":"短镜头",
+}
+
+
+def _review_checks(report, fps):
+    from studio_preview_audit import locate
+    review = report["technical_review"]
+    checks = []
+    for run in report["runs"][1:]:
+        t = float(run["program_frame"]/fps)
+        row = locate(dict(program_range_sec=[t,t]),report["runs"],fps,review["total_frames"])
+        checks.append(dict(at=t,kind="cut",label="原片跳剪",note="核对剪口两侧的问答、画面和气口。",
+                           window=row["listening_range_sec"],sources=row["source_ranges_sec"]))
+    for item in review["issues"]:
+        code = item["code"]
+        a,b = item["program_range_sec"]
+        label = _LABELS.get(code, "字幕复核" if item["kind"]=="text" else "画面复核")
+        note = item.get("detail") or f"核对预览第 {a:.2f} 至 {b:.2f} 秒。"
+        if item["severity"] == "UNKNOWN":
+            note = "技术检查未能确认。" + note
+        elif item.get("preview_dbfs") is not None and item.get("source_dbfs") is not None:
+            note += f"起始窗口预览 {item['preview_dbfs']:.1f} dBFS，原片 {item['source_dbfs']:.1f} dBFS。"
+        checks.append(dict(at=a,kind=item["kind"],label=label,note=note,
+                           window=item["listening_range_sec"],sources=item["source_ranges_sec"]))
+    return sorted(checks,key=lambda c:c["at"])
+
+
+def _listening_groups(checks, runs, fps):
+    """Retain every finding. Combine only overlapping short playback windows."""
+    from studio_preview_audit import source_ranges
+    groups = []
+    for index, item in sorted(enumerate(checks), key=lambda pair: (pair[1]["window"][0], pair[0])):
+        start, stop = item["window"]
+        if (groups and start <= groups[-1]["window"][1]
+                and max(stop,groups[-1]["window"][1])-groups[-1]["window"][0] <= 8):
+            group = groups[-1]
+            group["window"][1] = max(group["window"][1],stop)
+        else:
+            group = {"window":[start,stop],"members":[]}
+            groups.append(group)
+        group["members"].append(index)
+    for group in groups:
+        parts = [checks[i] for i in sorted(group["members"])]
+        labels = list(dict.fromkeys(part["label"] for part in parts))
+        group.update(at=parts[0]["at"],kind="group",label=" · ".join(labels),
+                     note=parts[0]["note"] if len(parts)==1 else f"这段包含 {len(parts)} 项，查看播放器下的明细或按分类单独核对。",
+                     sources=source_ranges(runs,fps,*group["window"]))
+    return sorted(groups,key=lambda g:g["at"])
 
 
 def checklist(plan, report):
@@ -59,10 +131,18 @@ def checklist(plan, report):
     cues = [{"id": c["id"], "start":float(F(str(c["start"]))),"end":float(F(str(c["end"]))),
              "text":c["text"]} for c in plan["entities"] if c["type"]=="SUBTITLE"]
     cues.sort(key=lambda c:c["start"])
+    if "technical_review" in report:
+        review = report["technical_review"]
+        checks = _review_checks(report,fps)
+        return dict(cues=cues, checks=checks, groups=_listening_groups(checks,report["runs"],fps),
+                    sha=report["video_sha256"],
+                    source_sha=report["source_sha256"],source_bytes=report.get("source_bytes"),
+                    status=review["status"],unknown=review["unknown_count"],
+                    frames=review["picture_frames"],total=review["total_frames"],windows=review["audio_windows"],
+                    seconds=review["audio_seconds"],samples=review["caption_samples"],
+                    quiet_checks=metrics["short_turns"]["measured"],caption_warning_count=review["subtitle_warnings"])
     indexed = {c["id"]:c for c in cues}
-    settings = (plan.get("chunk_cache") or {}).get("render_settings") or {}
-    wide = settings.get("width",0) > 0 and settings["width"]*9 == settings.get("height",0)*16
-    audit = audit_subtitles(None,plan,max_units_per_line=24 if plan.get("caption_layout")=="zh_above_en_v1" else 19 if wide else 18, fps=float(fps))
+    audit = subtitle_audit(plan, fps)
     if audit["error_count"]:
         raise ValueError("字幕时间、文字或对话审计失败。")
     checks = []
@@ -104,14 +184,15 @@ def write_view(path, plan, report):
     # Untrusted input goes through a non-executable JSON element and textContent.
     payload = json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c").replace(">","\\u003e")
     Path(path).write_text(_TEMPLATE.replace("__VIEW_DATA__",payload),encoding="utf-8")
-    return {"items":len(data["checks"]),"subtitle_warnings":data["caption_warning_count"],
+    return {"items":len(data["checks"]),"listening_groups":len(data.get("groups",data["checks"])),
+            "subtitle_warnings":data["caption_warning_count"],
             "brief_cues":sum(row["label"]=="短字幕" for row in data["checks"]),
-            "quiet_turns":sum(row["kind"]=="sound" for row in data["checks"])}
+            "quiet_turns":sum(row["label"] in ("低声段","低声短句") for row in data["checks"])}
 
 
 _TEMPLATE = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>本地试剪 · 核听清单</title>
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:1350px;padding:26px;background:#f5f4ef;color:#18312d;font:16px/1.6 system-ui,"Microsoft Yahei",sans-serif}
@@ -131,27 +212,44 @@ nav{justify-content:start;gap:6px;font-size:14px}nav button[aria-pressed=true]{b
 #list button{display:grid;grid-template-columns:73px 1fr;align-items:baseline;width:100%;text-align:left;border:1px solid transparent;border-top-color:#e3e9e3;border-radius:4px;margin:3px 0;padding:12px 7px}
 #list button:hover,#list button[aria-current=true]{background:#e6f3ea}#list small{display:block;grid-column:2;font-size:14px;overflow-wrap:anywhere}
 time{color:#006453;font-family:monospace}#help{font-size:14px;color:#994713}code{word-break:break-all}
+#compare{margin:12px 0;border:1px solid #cfd7d0;padding:12px;background:#fff;border-radius:9px}
+#compare summary{cursor:pointer}#compare input{max-width:100%}#original{max-height:40vh;background:#071a18}
+#original[hidden],#compare[hidden]{display:none}#links{display:flex;gap:6px;flex-wrap:wrap}
+#links button{font-size:14px}.transport{justify-content:start;gap:7px;font-size:14px;margin:12px 0}
+.transport button:last-child{background:#134740;color:white}button:disabled{opacity:.45;cursor:default}
+#part{margin-left:auto;min-width:3.5em}#detail{padding:9px 13px;background:#e3efe6;border-radius:8px;overflow-wrap:anywhere;font-size:14px}
+#detail p{margin:4px 0}#detail b{color:#006453;margin-right:8px}#list button.seen time:after{content:' ·';font-weight:900}#compare small{display:block;margin-top:5px}#stats{margin-bottom:4px}
 @media(max-width:820px){body{padding:14px}main{grid-template-columns:minmax(0,1fr);gap:16px}#list{max-height:none}#caption{font-size:16px}}
 </style></head>
 <body><header><strong>Director Video Studio　/　本机审片</strong><span>素材预览 · 等待本人看听</span></header>
 <main><section><h1>先完整看一遍，再复查剪口</h1>
-<p>点击右侧时间点，从前两秒开始回放。字幕来自登记的转录，请核对原声与画面。</p>
+<p>点击复查项回放前后语境，再对照对应的原片片段。字幕来自登记的转录，请核对原声与画面。</p>
 <div class="frame"><video id="player" controls preload="none" playsinline src="preview.mp4"></video>
 <div id="caption">播放时显示对白文本</div></div>
 <div class="row"><button type="button" id="back">回看 5 秒</button>
 <label>速度 <select id="speed"><option value="1">正常</option><option value=".75">0.75×</option><option value=".5">0.5×</option></select></label>
 <button type="button" id="sub">隐藏下方文本</button></div>
+<div class="row transport"><button type="button" id="prev">上一处</button><button type="button" id="next">下一处</button>
+<small id="part" role="status"></small><button type="button" id="replay">重听本段</button></div>
+<div id="detail" aria-live="polite" hidden></div>
 <p id="help" role="status"></p>
-<p id="stats"></p><small>画面只比较上部区域。声音只检查所列样本。口型、听写和语义仍需本人确认。未自动批准或发布。</small>
+<details id="compare" hidden><summary>对照原片</summary>
+<label>在本机选择原片 <input id="openSource" type="file" accept="video/*"></label>
+<small id="sourceStatus" role="status">仅在本机播放。选择复查项后，这里会列出对应的原片区间。</small>
+<div id="links" class="row"></div><video id="original" controls playsinline hidden></video>
+</details>
+<p id="stats"></p><small>画面只对照上部区域，压制字幕逐条抽查中间帧。音量对照无法证明对白完整，同步仅检查所列窗口。口型、听写、语义与听感仍需本人确认。未自动批准或发布。</small>
 <p><small>字幕已压入画面，可直接打开同目录的 preview.mp4。下方文本可单独隐藏。报告记录的媒体 SHA256</small><br><code id="sha"></code></p>
 </section><aside><h2>建议复查 <small id="count"></small></h2><nav aria-label="筛选检查项" id="filters"></nav><div id="list"></div></aside></main>
 <script id="viewData" type="application/json">__VIEW_DATA__</script>
 <script>
 "use strict";
 const el = id => document.getElementById(id);
-const data = JSON.parse(el("viewData").textContent), video = el("player");
+const data = JSON.parse(el("viewData").textContent), video = el("player"), original = el("original");
 el("sha").textContent = data.sha;
-el("stats").textContent = "画面对照 "+data.frames+" / "+data.total+" 帧　·　声音 "+data.windows+" 个窗口　·　短句音量 "+data.quiet_checks+" 处";
+const verdict={PASS:"已完成所列技术检查",REVIEW_ADVISORIES:"有待复查的提示",UNKNOWN:"部分项目未能确认"};
+el("stats").textContent = (data.status?verdict[data.status]+"　·　":"")+"画面对照 "+data.frames+" / "+data.total+" 帧　·　声音同步 "+data.windows+" 个窗口　·　短句音量 "+data.quiet_checks+" 处"
+   +(data.status?"　·　音量对照 "+data.seconds.toFixed(2)+" 秒　·　字幕抽查 "+data.samples+" 条　·　未确认 "+data.unknown+" 项":"");
 const format = t => Math.floor(t/60).toString().padStart(2,"0")+":"+(Math.floor(t)%60).toString().padStart(2,"0")+"."+Math.floor(t*10)%10;
 function showSubs(){
  const t=video.currentTime;
@@ -163,33 +261,99 @@ function show(){showSubs(); if(!video.paused&&!video.ended) timer=requestAnimati
 video.onplay=()=>{cancelAnimationFrame(timer);show()};
 video.onseeked=showSubs;video.onpause=showSubs;
 video.onerror=()=>{el("help").textContent="无法读取预览视频，请检查同目录的 MP4，或使用本地播放器。"};
-function jump(time){
+function jump(time,player=video,stop=null){
  const at=Math.max(0,time);
- if(video.readyState>0) video.currentTime=at;
- else video.onloadedmetadata=()=>{video.currentTime=at;video.onloadedmetadata=null};
- video.play().catch(()=>el("help").textContent="请在播放器中点击播放，或使用本地播放器。");
+ (player===video?original:video).pause();
+ player.ontimeupdate=stop===null?null:()=>{
+   if(player.currentTime>=stop){player.pause();player.ontimeupdate=null}
+ };
+ if(player.readyState>0) player.currentTime=at;
+ else player.onloadedmetadata=()=>{player.currentTime=at;player.onloadedmetadata=null};
+ player.play().catch(e=>{if(e.name!=="AbortError")el("help").textContent="请在播放器中点击播放，或使用本地播放器。"});
 }
+let pick=0, sourceURL=null, selected=[];
+function sources(){
+ el("links").replaceChildren();
+ for(const [left,right] of selected){
+   const b=document.createElement("button");
+   b.textContent="原片 "+format(left)+" – "+format(right);
+   b.disabled=!sourceURL;
+   b.onclick=()=>jump(left,original,right);
+   el("links").appendChild(b);
+ }
+}
+el("compare").hidden=!data.source_sha;
+el("openSource").onchange=async event=>{
+ const id=++pick, file=event.target.files[0], status=el("sourceStatus");
+ original.pause();original.removeAttribute("src");original.load();original.hidden=true;
+ if(sourceURL)URL.revokeObjectURL(sourceURL);
+ sourceURL=null;sources();
+ if(!file)return;
+ if(data.source_bytes&&file.size!==data.source_bytes){status.textContent="文件大小与原片不符，请重新选择。";return}
+ if(file.size<=256*1024*1024&&globalThis.crypto?.subtle){
+    status.textContent="正在本机核对原片 SHA256…";
+    try{
+      const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer()));
+      if(id!==pick)return;
+      if(Array.from(hash,x=>x.toString(16).padStart(2,"0")).join("")!==data.source_sha){
+        status.textContent="文件与原片 SHA256 不符，请重新选择。";return
+      }
+      status.textContent="原片 SHA256 已核对。选中复查项后可分别播放剪口两侧。";
+    }catch{if(id===pick)status.textContent="无法核对原片，请使用本地播放器。";return}
+ }else status.textContent="浏览器未核实完整文件摘要。请本人确认选中了对应版本的原片。";
+ if(id!==pick)return;
+ sourceURL=URL.createObjectURL(file);original.src=sourceURL;original.hidden=false;sources();
+};
+original.onplay=()=>video.pause();
+video.addEventListener("play",()=>original.pause());
+original.onerror=()=>el("sourceStatus").textContent="浏览器无法播放所选原片，请使用本地播放器核对时间。";
+let pos=-1,picks=[];
+function stepper(){
+ el("part").textContent=picks.length?(pos<0?"选择一处开始":(pos+1)+" / "+picks.length):"";
+ el("prev").disabled=pos<=0;el("next").disabled=pos+1>=picks.length;el("replay").disabled=pos<0;
+}
+function move(index){
+ const b=picks[index];if(!b)return;
+ b.click();
+ const panel=el("list");
+ if(panel.scrollHeight>panel.clientHeight) panel.scrollTop+=b.getBoundingClientRect().top-panel.getBoundingClientRect().top-8;
+}
+el("prev").onclick=()=>move(pos-1);el("next").onclick=()=>move(pos+1);el("replay").onclick=()=>move(pos);
 function list(kind){
+ pos=-1;picks=[];selected=[];sources();el("detail").hidden=true;
  el("list").replaceChildren();
  for(const b of el("filters").children)b.setAttribute("aria-pressed",String(b.dataset.kind===kind));
- const rows=data.checks.filter(c=>kind==="all"||kind===c.kind);
- el("count").textContent=rows.length+" 项";
+ const rows=kind==="group"?data.groups:data.checks.filter(c=>kind==="all"||kind===c.kind);
+ el("count").textContent=kind==="group"?data.checks.length+" 项，合并为 "+rows.length+" 段":rows.length+" 项";
  for (const row of rows){
    const b=document.createElement("button"), time=document.createElement("time");
    const msg=document.createElement("small"), h=document.createElement("strong");
-   time.textContent=format(row.at); h.textContent=row.label; msg.textContent=row.note;
+    time.textContent=format(row.at); h.textContent=row.label; msg.textContent=row.note;
+    if(row.sources?.length)msg.textContent+=" 原片 "+row.sources.map(([a,b])=>format(a)+"–"+format(b)).join("、");
    b.append(time,h,msg);
    b.onclick=()=>{for(const e of el("list").children)e.removeAttribute("aria-current");
-      b.setAttribute("aria-current","true");jump(row.at-2)};
-   el("list").appendChild(b);
+       b.setAttribute("aria-current","true");b.classList.add("seen");pos=picks.indexOf(b);stepper();
+       const detail=el("detail");detail.replaceChildren();
+       const parts=row.members?row.members.map(i=>data.checks[i]):[row];detail.hidden=false;
+       for(const point of parts){
+         const p=document.createElement("p"),stamp=document.createElement("b");
+         stamp.textContent=format(point.at)+"　"+point.label;p.append(stamp,document.createTextNode(point.note));detail.appendChild(p);
+       }
+       selected=row.sources||[];sources();
+       if(sourceURL)el("compare").open=true;
+       if(row.window)jump(row.window[0],video,row.window[1]);else jump(row.at-2)};
+   picks.push(b);el("list").appendChild(b);
  }
+ stepper();
  if(!rows.length)el("list").textContent="本类没有自动标记，请按原片完整核对。";
 }
-for(const [key,title] of [["all","全部"],["cut","剪口"],["text","字幕"],["sound","声音"]]){
+const tabs=[["all","逐项"],["cut","剪口"],["text","字幕"],["sound","声音"]];
+if(data.groups?.length)tabs.unshift(["group","按段"]);
+for(const [key,title] of tabs){
  const b=document.createElement("button");b.textContent=title;b.dataset.kind=key;
  b.onclick=()=>list(key);el("filters").appendChild(b);
 }
 el("speed").onchange=()=>video.playbackRate=Number(el("speed").value);
 el("sub").onclick=()=>{const c=el("caption");c.hidden=!c.hidden;el("sub").textContent=c.hidden?"显示下方文本":"隐藏下方文本"};
-el("back").onclick=()=>jump(video.currentTime-5);list("all");
+el("back").onclick=()=>jump(video.currentTime-5);list(data.groups?.length?"group":"all");
 </script></body></html>"""

@@ -224,7 +224,8 @@ def commit(target, before, candidate, dirs, result):
 
 
 def connect(client, workspace, project=None, apply=False):
-    result = dict(status='BLOCKED', client=client, target=None, action=None, backup=None, rollback=None)
+    result = dict(status='BLOCKED', client=client, target=None, action=None, backup=None, rollback=None,
+                  client_execution='NOT_RUN', model_request='NOT_RUN', native_reviewer='NOT_RUN')
     reason = 'UNSAFE_PATH'
     try:
         workspace, target = locations(client, workspace, project)

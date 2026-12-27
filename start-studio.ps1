@@ -51,6 +51,13 @@ if ($Portable) {
             inbox=Join-Path $Layout.workspace 'inbox'; runs=Join-Path $Layout.workspace 'runs'} | ConvertTo-Json
         exit 0
     }
+    if ($ForwardArgs[0] -eq 'transcribe') {
+        $Transcribe = Join-Path $PSScriptRoot 'tools\studio_speech.py'
+        $Options = @($ForwardArgs | Select-Object -Skip 1)
+        if ($Options -match '^--workspace') { throw 'Use the configured portable workspace.' }
+        & $env:VIDEO_DIRECTOR_PYTHON -B -E -s -X utf8 $Transcribe --workspace $Layout.workspace @Options
+        exit $LASTEXITCODE
+    }
     if ($ForwardArgs[0] -eq 'project') {
         if ($ForwardArgs.Count -ne 1) { throw 'The desktop accepts a local request on stdin.' }
         $Desktop = Join-Path $PSScriptRoot 'tools\studio_desktop.py'
@@ -70,7 +77,13 @@ if ($Portable) {
         $Tool = Join-Path $PSScriptRoot 'tools\studio_agent.py'
         if ($Kind -eq 'dispatch' -or $Kind -eq 'check-agents') {
             $Tool = Join-Path $PSScriptRoot 'tools\studio_clients.py'
-            $ForwardArgs = @(if ($Kind -eq 'check-agents') { 'check' } else { 'dispatch' })
+            if ($Kind -eq 'check-agents') {
+                if ($ForwardArgs -match '^--w|^--portable') { throw 'Portable workspace and mode are fixed.' }
+                $ForwardArgs = @('check') + $ForwardArgs
+            } else {
+                if ($ForwardArgs.Count) { throw 'The function adapter accepts a local request on stdin.' }
+                $ForwardArgs = @('dispatch')
+            }
         }
         if ($ForwardArgs.Count -gt 0 -and $ForwardArgs[0] -in @('call','serve','permit','dispatch','check')) {
             $ForwardArgs += @('--workspace',$Layout.workspace)

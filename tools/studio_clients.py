@@ -14,6 +14,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import studio_agent as bridge
+from studio_client_check import CheckFailed, check_stdio, exercise, verify_run
 
 ENTRY = TOOLS / 'studio_agent.py'
 FLAGS = ['-B', '-E', '-s', '-X', 'utf8']
@@ -27,14 +28,15 @@ CLIENTS = {
 }
 INSTRUCTIONS = """# Director Video Studio
 
-Use the director-video tools. Start with studio_status and studio_demo.
+Use the director-video tools. Call studio_status, then studio_demo. Pass its
+exact run_id to studio_summary in the same connection and compare the results.
 For a real plan, ask for the exact inbox file name. Only use user-provided
 transcripts. Never inspect private directories, acquire new media, use a shell
 to generate permission, or upload local outputs. A preview requires a separate
 one-use identifier created by the operator. Never issue FINAL or say a human
 watched a video without their own confirmation.
 
-可先输入「调用 studio_demo，比较 A、B 版的时长与结构，汇总需复听的段数并告诉我在哪里打开本机工作台」。
+可先输入「在同一连接中依次调用 studio_status、studio_demo、studio_summary。用演示返回的 run_id 复查，比较 A、B 版的时长与结构，告诉我任务编号和工作台相对路径。」
 真实文字稿只给文件名，不要把私有文本、配置或账号信息发给模型。
 """
 
@@ -105,27 +107,7 @@ def ensure_clients(site, *, preserved=None, create=True):
 
 
 def check_bridge(workspace):
-    spec = server_spec(workspace)
-    messages = [
-        {'id': 1, 'method': 'initialize', 'params': {
-            'protocolVersion': bridge.VERSIONS[0], 'capabilities': {},
-            'clientInfo': {'name': 'studio-setup', 'version': '1'}}},
-        {'method': 'notifications/initialized'}, {'id': 2, 'method': 'tools/list'},
-        {'id': 3, 'method': 'tools/call', 'params': {'name': 'studio_status', 'arguments': {}}}]
-    raw = b''.join((json.dumps(dict(m, jsonrpc='2.0')) + '\n').encode() for m in messages)
-    result = subprocess.run([spec['command'], *spec['args']], input=raw, capture_output=True,
-                            timeout=35, check=True)
-    frames = [json.loads(x) for x in result.stdout.splitlines()]
-    if [r.get('id') for r in frames] != [1, 2, 3] or any('error' in r for r in frames):
-        raise ValueError('Invalid MCP handshake.')
-    status = frames[-1]['result']['structuredContent']
-    if (frames[-1]['result'].get('isError', False) or status.get('status') != 'READY_OFFLINE'
-            or any(status.get(k) is not True for k in ('inbox_exists', 'runs_exists', 'offline_only'))):
-        raise ValueError('Workspace preflight failed.')
-    names = [t['name'] for t in frames[1]['result']['tools']]
-    if names != [t['function']['name'] for t in bridge.function_tools()]:
-        raise ValueError('Inconsistent tool schemas.')
-    return names
+    return check_stdio(server_spec(workspace))
 
 
 def dispatch_message(raw, workspace):
@@ -147,21 +129,41 @@ def dispatch_message(raw, workspace):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('action', choices=['dispatch', 'check'])
     parser.add_argument('--workspace', type=Path, required=True)
     parser.add_argument('--portable', action='store_true')
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument('--exercise', choices=['mcp', 'deepseek'],
+                        help='用本地 MCP 或函数宿主实调演示和同一编号的摘要，不使用模型')
+    checks.add_argument('--verify-run', help='只读核对本地调用记录、摘要和对应文件')
+    parser.add_argument('--transcript', help='仅在演练时追加处理指定收件箱文件')
+    parser.add_argument('--target-duration-sec', type=float)
+    parser.add_argument('--option', choices=['A', 'B'])
     args = parser.parse_args(argv)
     try:
+        if (not args.exercise and any(v is not None for v in
+                (args.transcript, args.target_duration_sec, args.option))) or (
+                args.action == 'dispatch' and (args.exercise or args.verify_run is not None)):
+            raise CheckFailed('INVALID_ARGUMENTS')
         if args.action == 'check':
-            message = {'status': 'MCP_OK', 'tools': check_bridge(args.workspace)}
-            if args.portable:
+            if args.exercise:
+                message = exercise(args.workspace, args.exercise, transcript=args.transcript,
+                                   target_duration_sec=args.target_duration_sec, option=args.option or 'A')
+            elif args.verify_run is not None:
+                message = verify_run(args.workspace, args.verify_run)
+            else:
+                message = {'status': 'MCP_OK', 'tools': check_bridge(args.workspace)}
+            if args.portable and args.verify_run is None:
                 from studio_portable import inspect_site
                 message.update(inspect_site(args.workspace.parent))
         else:
             message = dispatch_message(sys.stdin.buffer.read(bridge.MAX_REQUEST + 1), args.workspace)
+    except CheckFailed as exc:
+        bridge._write(sys.stdout.buffer, {'error': str(exc)})
+        return 2
     except (KeyError, ValueError, OSError, TypeError, bridge.Refused,
-            subprocess.SubprocessError, RecursionError):
+            subprocess.SubprocessError, RecursionError, AttributeError):
         bridge._write(sys.stdout.buffer, {'error': 'INVALID_CALL_OR_UNAVAILABLE'})
         return 2
     bridge._write(sys.stdout.buffer, message)

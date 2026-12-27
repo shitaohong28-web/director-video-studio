@@ -34,9 +34,14 @@ function Test-StudioDigest([string]$Path, [string]$Hash) {
 }
 
 function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork) {
-    if ($Package.name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]+\.zip$' -or
+    $model = $Package.name -ceq 'ggml-small.bin'
+    $cli = $Package.name -ceq 'whisper-bin-x64.zip'
+    if ((!$model -and $Package.name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]+\.zip$') -or
         $Package.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or
         [long]$Package.size -lt 1 -or [long]$Package.size -gt 536870912) { throw 'Invalid package lock.' }
+    $allowed = @('www.python.org','www.gyan.dev','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
+    if ($cli) { $allowed = @('github.com','api.github.com','release-assets.githubusercontent.com','objects.githubusercontent.com') }
+    if ($model) { $allowed = @('huggingface.co','cdn-lfs.huggingface.co','cdn-lfs.hf.co','cas-bridge.xethub.hf.co','us.aws.cdn.hf.co','us-east-1.aws.cdn.hf.co') }
     $dest = [IO.Path]::Combine($Directory, $Package.name)
     $part = "$dest.part"
     Assert-StudioPlainPath $dest
@@ -80,13 +85,16 @@ function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork
                 try {
                     for ($hop = 0; $hop -lt 6; $hop++) {
                         if ($address.Scheme -ne 'https' -or $address.UserInfo -or
-                            $address.Host -notin @('www.python.org','www.gyan.dev','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')) {
+                            $address.Host -notin $allowed) {
                             throw 'Unexpected package origin.'
                         }
                         $req = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $address)
                         try {
                             $req.Headers.Range = [Net.Http.Headers.RangeHeaderValue]::new($offset, $end)
-                            $req.Headers.UserAgent.ParseAdd('DirectorVideoStudio/19')
+                            $req.Headers.UserAgent.ParseAdd('DirectorVideoStudio/20')
+                            if ($cli -and $address.Host -eq 'api.github.com') {
+                                $req.Headers.Accept.ParseAdd('application/octet-stream')
+                            }
                             $response = $client.SendAsync($req,[Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
                         } finally { $req.Dispose() }
                         if ([int]$response.StatusCode -notin @(301,302,303,307,308)) { break }
