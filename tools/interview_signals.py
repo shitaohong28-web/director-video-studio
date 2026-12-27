@@ -243,6 +243,18 @@ def _read_caption_masks(stream, targets, width, band):
     return rows
 
 
+def _caption_select(targets):
+    """Select each requested frame once, including when two language lanes share it."""
+    # A flat sum exceeds FFmpeg's expression depth at 101 samples. Keep the
+    # same predicates in order, with a bounded number of siblings per level.
+    terms = [f"eq(n,{frame})" for frame in dict.fromkeys(f for f, _ in targets)]
+    if not terms:
+        raise ValueError("CAPTION_PIXELS: no sample frames")
+    while len(terms) > 16:
+        terms = ["(" + "+".join(terms[i:i+16]) + ")" for i in range(0, len(terms), 16)]
+    return "+".join(terms)
+
+
 def _observe_captions(video, reference, targets, width, height, duration):
     from media_policy import offline_environment, require_isolated
     import tempfile, uuid
@@ -253,7 +265,7 @@ def _observe_captions(video, reference, targets, width, height, duration):
     # Only an internally generated basename reaches the filter parser.
     filename = Path(tempfile.gettempdir()) / ("glyph-" + uuid.uuid4().hex + ".ass")
     band = 2*((height+5)//6)
-    select = "+".join(f"eq(n,{frame})" for frame in dict.fromkeys(f for f,_ in targets))
+    select = _caption_select(targets)
     common = f"crop={width}:{band}:0:{height-band},format=gray"
     graph = (f"[0:v:0]select='{select}',settb=1/1,setpts=N,split=3[a][b][c];"
              f"[a]{common}[v];"

@@ -58,7 +58,299 @@ def _keep(start, end, **fields):
     return {"in_sec": start, "out_sec": end, **fields}
 
 
+def _unlabelled(lines, spans=None):
+    src = _research([(None, text) for text in lines])
+    if spans:
+        src["meta"]["duration_seconds"] = spans[-1][1]
+        for row, (start, end) in zip(src["transcript"]["segments"], spans, strict=True):
+            row.update(start=start, end=end)
+    return src
+
+
 class NarrativeRegression(unittest.TestCase):
+    def test_independent_subject_after_capitalized_word_stays_separate(self):
+        for left, right in (
+            ("The final day was Friday", "Rain flooded the road."),
+            ("The last delivery was Friday", "Rain on the roof disrupted the concert."),
+            ("The next stop was York", "Workers repaired the track."),
+            ("The next stop was York", "Workers in the yard repaired a fence."),
+            ("We met Clara", "Volunteers opened the shelter."),
+        ):
+            with self.subTest(left=left, right=right):
+                src = _unlabelled([left, right, "Visitors left the building.", "Fire crews put out the flames."])
+                self.assertFalse(pd._joins_sentence(*pd._normalize_transcript_rows(src)[:2]))
+                audit = pd.audit_narrative_coherence(src, {"keeps": [_keep(5, 10)]})
+                self.assertNotIn("PARTIAL_SENTENCE", {d["code"] for d in audit["defects"]})
+                doc = pd.suggest_dual_structural_options(src, target_duration_sec=10, anchor_seconds=[6, 11])
+                self.assertEqual([[k["source_row_indices"] for k in opt["keeps"]] for opt in doc["options"]],
+                                 [[[1], [2]], [[2], [1]]])
+
+    def test_name_evidence_outweighs_capitalization_alone(self):
+        src = _unlabelled(["Our guide was Morgan", "O'Neil drew that map.",
+                           "A volunteer helped us.", "Several paths were marked."])
+        self.assertFalse(pd._joins_sentence(*pd._normalize_transcript_rows(src)[:2]))
+        src["transcript"]["segments"][2]["text"] = "Morgan O'Neil helped us."
+        self.assertTrue(pd._joins_sentence(*pd._normalize_transcript_rows(src)[:2]))
+        src["transcript"]["segments"][1]["text"] = ">> O'Neil drew that map."
+        self.assertFalse(pd._joins_sentence(*pd._normalize_transcript_rows(src)[:2]))
+        title = _unlabelled(["We planned the Nora", "Shaw festival in spring."])
+        self.assertTrue(pd._joins_sentence(*pd._normalize_transcript_rows(title)))
+
+    def test_same_title_is_not_the_same_chapter_for_a_followup(self):
+        speech = ["What happened that day?", "A flood cut power.", "Workers rescued families.",
+                  "Roads reopened.", "Schools started classes.", "Repairs cost millions."]
+        for silence in (False, True):
+            for title in ("Sports", "Floods", ""):
+                with self.subTest(silence=silence, title=title):
+                    delta = int(silence)
+                    lines = ["The stadium closed during renovations."] + ["[SILENCE]"] * delta + speech
+                    spans = [(0, 5)] + [(5, 6)] * delta + [
+                        (5 * i + delta, 5 * (i + 1) + delta) for i in range(1, 7)]
+                    src = _unlabelled(lines, spans)
+                    src["meta"]["chapters"] = [{"start": 0, "end": 5, "title": title},
+                                               {"start": 5, "end": 35 + delta, "title": "Floods" if title else ""}]
+                    doc = pd.suggest_dual_structural_options(
+                        src, target_duration_sec=30, anchor_seconds=[t + delta for t in (6, 16, 21, 26, 31)])
+                    for option in doc["options"]:
+                        self.assertEqual(option["estimated_duration_sec"], 30)
+                        self.assertEqual(sorted(i for k in option["keeps"] for i in k["source_row_indices"]),
+                                         list(range(1 + delta, 7 + delta)))
+
+    def test_no_target_allows_a_hook_beside_a_long_required_question_and_setup(self):
+        src = _unlabelled(["The dam broke on Monday.", "What happened that day?", "A flood cut power.",
+                           "Workers rescued families."], [(0, 120), (120, 125), (125, 220), (220, 270)])
+        doc = pd.suggest_dual_structural_options(src, anchor_seconds=[121])
+        self.assertEqual([[k["source_row_indices"] for k in opt["keeps"]] for opt in doc["options"]],
+                         [[[0], [1, 2], [3]], [[3], [0], [1, 2]]])
+        self.assertTrue(all(fit["status"] == "UNSPECIFIED"
+                            for fit in doc["option_comparison"]["duration_fit"].values()))
+        with self.assertRaisesRegex(pd.PlanDraftError, "ANCHOR_BUDGET"):
+            pd.suggest_dual_structural_options(src, target_duration_sec=220, anchor_seconds=[121])
+
+    def test_short_non_speech_between_setup_and_marked_followup(self):
+        dialogue = ["What happened that day?", "A flood cut power.", "Workers rescued families.",
+                    "Roads reopened.", "Schools started classes.", "Repairs cost millions."]
+        for pauses, split_chapter, retain in (
+            ([1], False, True), ([1, 1], False, True), ([1, 1.5], False, False),
+            ([9], False, False), ([1], True, False),
+        ):
+            with self.subTest(pauses=pauses, chapter=split_chapter):
+                spans = [(0, 5)]
+                for width in pauses:
+                    spans.append((spans[-1][1], spans[-1][1] + width))
+                offset = sum(pauses)
+                spans.extend((5*i + offset, 5*i + 5 + offset) for i in range(1, 7))
+                src = _unlabelled(["The dam broke on Monday.", *(["[SILENCE]"] * len(pauses)), *dialogue], spans)
+                if split_chapter:
+                    src["meta"]["chapters"] = [{"start": 0, "end": 5, "title": "Prologue"},
+                                               {"start": 5, "end": 36, "title": "Aftermath"}]
+                marks = [t + offset for t in (6, 16, 21, 26, 31)]
+                doc = pd.suggest_dual_structural_options(src, target_duration_sec=35, anchor_seconds=marks)
+                for opt in doc["options"]:
+                    kept = [k["source_row_indices"] for k in opt["keeps"]]
+                    first = len(pauses) + 1
+                    self.assertIn([first, first + 1], kept)
+                    self.assertFalse(any(0 < i < first for group in kept for i in group))
+                    self.assertEqual([0] in kept, retain)
+                    if retain:
+                        self.assertEqual(kept.index([0]) + 1, kept.index([first, first + 1]))
+                    fit = doc["option_comparison"]["duration_fit"][opt["option_id"]]
+                    self.assertEqual(fit["speech_sec"], 35 if retain else 30)
+                    self.assertEqual(fit["program_sec"], fit["speech_sec"])
+
+    def test_dropped_speech_cannot_be_treated_as_silence(self):
+        rows = pd._normalize_transcript_rows(_unlabelled(
+            ["The bridge closed.", "[SILENCE] A word.", "What happened that day?"],
+            [(0, 5), (5, 6), (6, 11)]))
+        before = {"indices": [0], "end": 5, "chapter": "News"}
+        after = {"indices": [2], "start": 6, "chapter": "News"}
+        self.assertFalse(pd._nearby_setup(rows, before, after))
+
+    def test_capitalized_date_does_not_absorb_an_independent_question(self):
+        for left in ("We arrived on Monday", "We arrived on Monday.", "The final day was Friday"):
+            with self.subTest(left=left):
+                src = _unlabelled([left, "What caused the fire?", "A faulty kettle caught fire.",
+                                   "Visitors left the building.", "Fire crews put out the flames."])
+                pair = pd.build_deep_narrative_graph(src)["qa_pairs"][0]
+                self.assertEqual((pair["question"]["start"], pair["answer"]["end"]), (5, 15))
+                audit = pd.audit_narrative_coherence(src, {"keeps": [_keep(5, 15)]})
+                self.assertNotIn("PARTIAL_SENTENCE", {d["code"] for d in audit["defects"]})
+                doc = pd.suggest_dual_structural_options(src, target_duration_sec=14, anchor_seconds=[6, 16])
+                for opt in doc["options"]:
+                    self.assertCountEqual([pd._span(k) for k in opt["keeps"]], [(5, 15), (15, 20)])
+
+    def test_apostrophe_in_cross_caption_name(self):
+        for surname in ("O'Neil", "O’Neil", "Park-Reed"):
+            src = _unlabelled(["We met Clara", f"{surname} at dawn.",
+                               "The search continued.", "Neighbors shared a meal."])
+            doc = pd.suggest_dual_structural_options(src, target_duration_sec=20, anchor_seconds=[6])
+            for opt in doc["options"]:
+                self.assertIn((0, 10), [pd._span(k) for k in opt["keeps"]])
+            audit = pd.audit_narrative_coherence(src, {"keeps": [_keep(5, 15)]})
+            self.assertIn("PARTIAL_SENTENCE", {d["code"] for d in audit["defects"]})
+
+    def test_repeated_intact_name_can_confirm_a_weak_boundary(self):
+        src = _unlabelled(["Everyone remembered Morgan", "Hale, our guide.",
+                           "Morgan Hale drew the map.", "Visitors found the trail."])
+        original = copy.deepcopy(src)
+        rows = pd._normalize_transcript_rows(src)
+        self.assertTrue(pd._joins_sentence(*rows[:2]))
+        self.assertEqual(src, original)
+        src["transcript"]["segments"][2]["text"] = "A volunteer drew the map."
+        self.assertFalse(pd._joins_sentence(*pd._normalize_transcript_rows(src)[:2]))
+
+    def test_marked_followup_keeps_its_setup_with_and_without_target(self):
+        src = _unlabelled(["The dam broke on Monday.", "What happened that day?", "A flood cut power.",
+                           "Workers rescued families.", "Roads reopened.", "Schools started classes.",
+                           "Repairs cost millions."])
+        marks = [6, 16, 21, 26, 31]
+        for target in (35, None):
+            doc = pd.suggest_dual_structural_options(src, target_duration_sec=target, anchor_seconds=marks)
+            for opt in doc["options"]:
+                sequence = [k["source_row_indices"] for k in opt["keeps"]]
+                self.assertEqual(sequence.index([0]) + 1, sequence.index([1, 2]))
+                fit = doc["option_comparison"]["duration_fit"][opt["option_id"]]
+                self.assertEqual(fit["status"], "ON_TARGET" if target else "UNSPECIFIED")
+                self.assertEqual(fit["program_sec"], 35)
+        with self.assertRaisesRegex(pd.PlanDraftError, "ANCHOR_BUDGET"):
+            pd.suggest_dual_structural_options(src, target_duration_sec=30, anchor_seconds=marks)
+
+    def test_no_target_does_not_act_like_a_hard_duration_limit(self):
+        src = _unlabelled(["A bridge collapsed.", "Engineers closed the road.",
+                           "Buses took another route.", "Repairs lasted a week."],
+                          [(0, 260), (260, 315), (315, 370), (370, 425)])
+        for marks in ([12], [12, 300]):
+            doc = pd.suggest_dual_structural_options(src, anchor_seconds=marks)
+            for opt in doc["options"]:
+                spans = [pd._span(k) for k in opt["keeps"]]
+                self.assertTrue(all(any(start <= t < end for start, end in spans) for t in marks))
+                self.assertIsNone(doc["option_comparison"]["duration_fit"][opt["option_id"]]["target_sec"])
+            with self.assertRaisesRegex(pd.PlanDraftError, "ANCHOR_BUDGET"):
+                pd.suggest_dual_structural_options(src, target_duration_sec=210, anchor_seconds=marks)
+
+    def test_adjacent_outcome_can_supply_the_only_independent_hook(self):
+        lines = ["A flash flood hit the valley.", "What happened that day?",
+                 "Families left their homes.", "The river returned to its banks."]
+        spans = [(0, 10), (10, 15), (15, 20), (20, 23)]
+        def options():
+            return pd.suggest_dual_structural_options(_unlabelled(lines, spans),
+                                                      target_duration_sec=23, anchor_seconds=[1, 11])
+        doc = options()
+        self.assertEqual([[k["source_row_indices"] for k in opt["keeps"]] for opt in doc["options"]],
+                         [[[0], [1, 2], [3]], [[3], [0], [1, 2]]])
+        for closing in ("Thanks for listening.", "Goodbye.", "谢谢收看。"):
+            lines[-1] = closing
+            with self.assertRaisesRegex(pd.PlanDraftError, "ANCHOR_BUDGET"):
+                options()
+
+    def test_first_requested_mark_can_lead_even_when_it_is_the_last_keep(self):
+        src = _unlabelled(["The dam broke on Monday.", "Floodwaters covered the streets.",
+                           "Workers rescued families.", "Roads reopened.", "Police closed bridges.",
+                           "Schools opened.", "Repairs took weeks.", "The town finally recovered."])
+        doc = pd.suggest_dual_structural_options(src, target_duration_sec=35, anchor_seconds=[31, 6, 11, 16, 21, 26])
+        a, b = [[k["source_row_indices"] for k in opt["keeps"]] for opt in doc["options"]]
+        self.assertEqual(a, [[1], [2], [3], [4], [5], [6]])
+        self.assertEqual(b, [[6], *a[:-1]])
+
+    def test_reordered_setup_carries_the_question_that_depends_on_it(self):
+        src = _unlabelled(["Homes were evacuated.", "A flash flood hit the valley.",
+                           "What happened that day?", "Families left their homes."],
+                          [(0, 3), (3, 13), (13, 18), (18, 23)])
+        doc = pd.suggest_dual_structural_options(src, target_duration_sec=23, anchor_seconds=[4, 14])
+        self.assertEqual([[k["source_row_indices"] for k in opt["keeps"]] for opt in doc["options"]],
+                         [[[0], [1], [2, 3]], [[1], [2, 3], [0]]])
+
+    def test_duration_fit_uses_unrounded_intervals_and_inclusive_endpoints(self):
+        lines = ["A flash flood hit the valley.", "The flood cut power.",
+                 "Families left their homes.", "The river returned to its banks."]
+        for target, marks, edges in (
+            (20.3, [3, 12], [0, 2.9, 11.6, 20.3, 23.2]),
+            (9, [2, 6], [0, 1.2856, 5.1428, 9, 10.2856]),
+        ):
+            src = _unlabelled(lines, list(zip(edges, edges[1:])))
+            doc = pd.suggest_dual_structural_options(src, target_duration_sec=target, anchor_seconds=marks)
+            for opt in doc["options"]:
+                self.assertCountEqual([k["source_row_indices"] for k in opt["keeps"]], [[1], [2]])
+                fit = doc["option_comparison"]["duration_fit"][opt["option_id"]]
+                self.assertEqual((fit["program_status"], fit["speech_status"]), ("ON_TARGET", "ON_TARGET"))
+        for actual, expected in ((17.3999, "UNDER_TARGET"), (17.4, "ON_TARGET"),
+                                 (23.2, "ON_TARGET"), (23.2001, "OVER_TARGET")):
+            self.assertEqual(pd._duration_fit(actual, 20.3, 30, actual)["status"], expected)
+        self.assertEqual(pd._duration_fit(7.7142, 9, 10, 7.7142)["status"], "UNDER_TARGET")
+
+    def test_split_english_names_stay_with_their_question_and_answer(self):
+        src = _research([(None, line) for line in (
+            "Why did the town call Clara", "Stone after dark?",
+            "Our first witness was Owen", "Reed from the harbor.",
+            "The search ended at dawn.", "Neighbors shared a meal.",
+        )])
+        pair = pd.build_deep_narrative_graph(src)["qa_pairs"][0]
+        self.assertEqual(pair["question"]["start"], 0)
+        self.assertEqual(pair["answer"]["end"], 20)
+        for mark in (1, 11):
+            doc = pd.suggest_dual_structural_options(src, target_duration_sec=25, anchor_seconds=[mark])
+            for opt in doc["options"]:
+                self.assertIn((0, 20), [pd._span(k) for k in opt["keeps"]])
+        for span in ((5, 20), (0, 15)):
+            audit = pd.audit_narrative_coherence(src, {"keeps": [_keep(*span)]})
+            self.assertIn("PARTIAL_SENTENCE", {d["code"] for d in audit["defects"]})
+
+    def test_capitalized_words_respect_turns_and_sentence_boundaries(self):
+        for left, right, speaker, gap in (
+            ("We met Clara.", "Stone walls surrounded us.", None, 0),
+            ("We met Clara", ">> Stone walls surrounded us.", None, 0),
+            ("We met Clara", "Stone walls surrounded us.", "HOST", 0),
+            ("We met Clara", "Stone walls surrounded us.", None, 3),
+            ("We met Clara", "How did the rescue go?", None, 0),
+            ("We spoke with Marco", "She checked the map.", None, 0),
+        ):
+            rows = pd._normalize_transcript_rows(_research([(None, left), (speaker, right)]))
+            rows[1]["start"] += gap
+            self.assertFalse(pd._joins_sentence(*rows))
+
+    def test_complete_marked_cut_within_tolerance_uses_only_marked_units(self):
+        src = _research([(None, line) for line in (
+            "Welcome to the show.", "Why did the school move?", "Rain flooded the old hall.",
+            "Engineers checked the roof.", "A new site was donated.",
+            "Volunteers carried the benches.", "Classes resumed on Monday.", "Thanks for listening.",
+        )])
+        marks = [16, 11, 21, 26, 31]
+        for target in (31, 35, 36):
+            doc = pd.suggest_dual_structural_options(src, target_duration_sec=target, anchor_seconds=marks)
+            a, b = ([pd._span(k) for k in opt["keeps"]] for opt in doc["options"])
+            self.assertNotEqual(a[0], b[0])
+            if target <= 35:
+                self.assertEqual(b[0], (15, 20))
+                self.assertCountEqual(a, b)
+            for spans in (a, b):
+                self.assertIn((5, 15), spans)
+                self.assertTrue(all(any(start <= t < end for start, end in spans) for t in marks))
+                seconds = sum(end - start for start, end in spans)
+                if target <= 35:
+                    self.assertEqual(seconds, 30)
+                else:
+                    self.assertGreaterEqual(seconds, target - target / 7)
+
+    def test_marked_pauses_do_not_count_as_speech_toward_the_target(self):
+        lines = [
+            "Why was the tent moved?", "Rain had soaked the field.", "Where did the group go?",
+            "Pupils used the school hall.", "Families returned the following day.",
+        ]
+        for start in (8, 9):
+            spans = ((0, 3), (start, start+2), (start+2, start+5), (start+5, start+12), (start+12, 24))
+            doc = pd.suggest_dual_structural_options(_unlabelled(lines, spans),
+                                                      target_duration_sec=21, anchor_seconds=[14, start+1])
+            for fit in doc["option_comparison"]["duration_fit"].values():
+                self.assertEqual((fit["status"], fit["speech_sec"], fit["program_sec"]),
+                                 ("ON_TARGET", 27 - start, 24))
+
+    def test_identical_marked_openings_cannot_fake_a_second_cut(self):
+        for closing in ("Farewell.", "Our show airs every week."):
+            src = _unlabelled(["Welcome.", "The river ran dry.", "The river ran dry.", closing],
+                              [(0, 1), (1, 11), (11, 21), (21, 22)])
+            with self.assertRaisesRegex(pd.PlanDraftError, "ANCHOR_BUDGET"):
+                pd.suggest_dual_structural_options(src, target_duration_sec=21, anchor_seconds=[2, 12])
+
     def test_director_marks_keep_complete_answer_even_when_goal_language_differs(self):
         r = _long_source()
         doc = pd.suggest_dual_structural_options(r, target_duration_sec=120,

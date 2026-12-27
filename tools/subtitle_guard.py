@@ -118,6 +118,30 @@ def reflow_subtitle_text(
         cur_units += tok_units
     flush_buf()
 
+    # A greedy break can orphan a closing quote or overfill the second line
+    # after a comma. Only repair a broken two-line layout; never elide text.
+    opening = "（【《「『“‘([«"
+    closing = CJK_BREAK_PUNCT | set("…—”’)]»）】》」』")
+    if max_lines == 2 and len(cleaned) <= 256 and (
+        len(lines) > 2 or any(display_units(s) > max_units_per_line for s in lines)
+        or any(s[-1] in opening for s in lines[:-1])
+        or any(not any(ch.isalnum() for ch in s) or s[0] in closing for s in lines[1:])
+    ):
+        options = []
+        for i in range(1, len(cleaned)):
+            if not (cleaned[i-1].isspace() or _has_cjk(cleaned[i-1:i+1])):
+                continue
+            a, b = cleaned[:i].rstrip(), cleaned[i:].lstrip()
+            if not a or not b or a[-1] in opening or b[0] in closing:
+                continue
+            if not all(any(ch.isalnum() for ch in s) for s in (a, b)):
+                continue
+            left, right = display_units(a), display_units(b)
+            if max(left, right) <= max_units_per_line:
+                options.append((a[-1] not in CJK_BREAK_PUNCT, abs(left-right), i, a, b))
+        if options:
+            lines = list(min(options)[-2:])
+
     result_text = "\n".join(lines)
     return {
         "text": result_text,

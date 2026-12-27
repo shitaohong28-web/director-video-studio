@@ -72,7 +72,9 @@ def _normalize_transcript_rows(research: dict[str, Any]) -> list[dict[str, Any]]
         text = str(row.get("text", "")).strip()
         if end > start and text:
             rows.append({"start": start, "end": end, "text": text, "raw": row, "index": idx})
-    return sorted(rows, key=lambda r: r["start"])
+    rows.sort(key=lambda r: r["start"])
+    _note_repeated_names(rows)
+    return rows
 
 
 def outward_frame_range(start: Any, end: Any, fps: Any = "30000/1001") -> list[str]:
@@ -157,6 +159,30 @@ def _project_rows(rows, start, end, run_start, run_end, frame):
     return owned, overlapping
 
 
+def _quote_rows(matched, overlapping, start, end, frame, *, shared_in, shared_out):
+    """只纠正连续 KEEP 内的整帧共边与毫秒时间码尾差，保留原话轮及字幕投影。"""
+    if not frame or not (shared_in or shared_out):
+        return matched or overlapping
+
+    def rounded_to_ms(stamp, cut):
+        return (cut % frame == 0 and (stamp * 1000).denominator == 1
+                and abs(stamp - cut) <= Fraction(1, 2000))
+
+    original = {row["index"] for row in matched}
+    owned, fallback = [], []
+    for row in overlapping:
+        a, b = row["start"], row["end"]
+        # 仅排除较短的一侧。极短回应也须保留，真正跨段的行仍沿用起点与回退规则。
+        if shared_out and end - a < b - end and rounded_to_ms(a, end):
+            continue
+        if shared_in and b - start < start - a and rounded_to_ms(b, start):
+            continue
+        fallback.append(row)
+        if row["index"] in original or (shared_in and start - a < b - start and rounded_to_ms(a, start)):
+            owned.append(row)
+    return owned or fallback
+
+
 def quote_evidence(job, source, research, plan):
     """Use the draft's row ownership at reordered cuts without extending a quote on faith."""
     rows = _normalize_transcript_rows(research)
@@ -164,6 +190,14 @@ def quote_evidence(job, source, research, plan):
     keeps = p0.active_keep_segments(plan)
     spans = [_span(seg["spec"]) for seg in keeps]
     words = _lexical_words(research, _registered_words(job, source))
+    # 源时间共边还须对应同一来源且节目相接。仅限制引文纠偏，不改变原剪口检查。
+    def joined(i):
+        left, right = keeps[i - 1], keeps[i]
+        return (left.get("source") == right.get("source")
+                and "program_in_sec" in left and "program_in_sec" in right and "target_sec" in left
+                and p0.parse_rational(left["program_in_sec"]) + p0.parse_rational(left["target_sec"])
+                == p0.parse_rational(right["program_in_sec"]))
+
     result = {}
     for i, (start, end) in enumerate(spans):
         if not i or spans[i-1][1] != start:
@@ -173,8 +207,12 @@ def quote_evidence(job, source, research, plan):
                     break
                 run_end = b
         matched, overlapping = _project_rows(rows, start, end, run_start, run_end, frame)
-        corpus = []
-        for row in matched or overlapping:
+        quoted = _quote_rows(matched, overlapping, start, end, frame,
+                             shared_in=start > run_start and joined(i),
+                             shared_out=end < run_end and joined(i + 1))
+        # 原先要求的外侧逐词证据仍须核对，新增的引用也必须经过同一检查。
+        checked = {row["index"]: row for row in (matched or overlapping) + quoted}
+        for row in checked.values():
             if row["start"] < run_start or row["end"] > run_end:
                 # A sub-frame timestamp mismatch does not prove that the speech survived it.
                 if (not frame or run_start - row["start"] >= frame or row["end"] - run_end >= frame
@@ -182,8 +220,7 @@ def quote_evidence(job, source, research, plan):
                         or (row["end"] > run_end and run_end % frame)
                         or not _whole_row_words(row, run_start, run_end, words)):
                     raise PlanDraftError(f"DRAFT_QUOTE_UNSUPPORTED: {keeps[i]['id']} 缺少共边逐词依据")
-            corpus.append(row["text"])
-        result[keeps[i]["id"]] = " ".join(corpus)
+        result[keeps[i]["id"]] = " ".join(row["text"] for row in quoted)
     return result
 
 
@@ -316,7 +353,7 @@ def draft_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
     return plan
 
 
-def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
+def _draft_single_plan(job: Path, brief: dict[str, Any], *, structural: bool = False) -> dict[str, Any]:
 
     source_path = job / "source_manifest.json"
     research_path = job / "research/run.json"
@@ -437,7 +474,11 @@ def _draft_single_plan(job: Path, brief: dict[str, Any]) -> dict[str, Any]:
             {"start": float(after_rows[0]["start"]), "end": float(after_rows[0]["end"]), "text": after_rows[0]["text"]}
             if after_rows else None
         )
-        evidence_corpus = " ".join(row["text"] for row in matched_rows or overlapping_rows)
+        quote_rows = matched_rows or overlapping_rows
+        if structural and (source.get("timebase") or {}).get("kind") != "browser_capture":
+            quote_rows = _quote_rows(matched_rows, overlapping_rows, k_in, k_out, frame,
+                                     shared_in=k_in > run_start, shared_out=k_out < run_end)
+        evidence_corpus = " ".join(row["text"] for row in quote_rows)
         explicit_quote = str(krow.get("original_quote", "")).strip()
         if explicit_quote:
             if " ".join(explicit_quote.split()) not in " ".join(evidence_corpus.split()):
@@ -1291,7 +1332,7 @@ def draft_plan_from_structural_options(
     for key in ("deletes", "brolls", "narrations"):
         brief[key] = copy.deepcopy(selected.get(key) or [])
 
-    plan = _draft_single_plan(job, brief)
+    plan = _draft_single_plan(job, brief, structural=True)
     plan["story"]["selected_option_id"] = chosen_id
     plan["story"]["recommendation_reason"] = options_doc.get("recommendation_reason")
     plan["structural_options"] = {
@@ -1412,11 +1453,64 @@ def _turn_break(prev: dict[str, Any], row: dict[str, Any]) -> bool:
             or row["start"] - prev["end"] > 2)
 
 
+# Case alone does not distinguish a name from the subject of a new sentence.
+_NAME_PART = r"[A-Z](?:[a-z]+|['’][A-Z][a-z]+)(?:[-'’][A-Z][a-z]+)*"
+_NAME_LEAD = re.compile(
+    r"\b(?i:(a|an|the)|by|with|as|is|was|meet|met|call|called|named|ask|asked|saw|introduce[ds]?)"
+    rf"\s+{_NAME_PART}$"
+)
+_NAME_TAIL = re.compile(
+    r"^(?!(?:Who|Whom|Whose|What|Which|Where|When|Why|How|Do|Does|Did|Can|Could|Will|Would|Should|"
+    r"Is|Was|Are|Were|Has|Have|Had|We|You|The|In|On|At|Then|Next|Today|Now|Thanks|Welcome)\b)"
+    rf"{_NAME_PART}(?=\s+[a-z]|[.,!?]|$)"
+)
+# Require the phrase to close. A subject followed by a modifier can still
+# introduce a full new clause with its own verb.
+_NAME_COMPLEMENT = (
+    r"\s+(?:at|by|from|in|on|near|with|during|before|after|under|over|outside|inside|for|of)"
+    r"\s+(?:(?:a|an|the|my|our|your|his|her|their)\s+)?[\w'-]+(?=[.,!?]|$)"
+)
+
+
+def _note_repeated_names(rows):
+    """A pair also spoken unbroken in one caption can support a weak boundary."""
+    pairs = None
+    for prev, row in zip(rows, rows[1:]):
+        left = re.search(rf"\b{_NAME_PART}$", _speech(prev))
+        if not left or not (right := _NAME_TAIL.match(_speech(row))):
+            continue
+        if pairs is None:
+            pairs = {pair for r in rows if _is_lexical(r["text"]) for pair in re.findall(
+                rf"(?=\b({_NAME_PART})\s+({_NAME_PART})\b)", _speech(r))}
+        if (left[0], right[0]) in pairs:
+            row["repeated_name"] = True
+
+
+def _continues_name(prev, row):
+    text = _speech(row)
+    tail = _NAME_TAIL.match(text)
+    if not tail or _contextual_lead(text):
+        return False
+    if row.get("repeated_name"):
+        return True
+    # Without a second occurrence, require syntax on both sides: a name cue
+    # followed by a prepositional phrase, possibly modifying a titled object.
+    lead = _NAME_LEAD.search(_speech(prev))
+    if not lead:
+        return False
+    rest = text[tail.end():]
+    return bool(re.match(_NAME_COMPLEMENT, rest) or (
+        lead[1] and re.match(r"\s+(?![a-z]+(?:ed|ing)\b)[a-z]+(?:\s+[a-z]+)?" + _NAME_COMPLEMENT, rest)
+    ))
+
+
 def _joins_sentence(prev: dict[str, Any], row: dict[str, Any]) -> bool:
     if _turn_break(prev, row) or not _is_lexical(prev["text"]) or not _is_lexical(row["text"]):
         return False
+    text = _speech(row)
     return not _SENTENCE_END.search(prev["text"]) and bool(
-        TRAILING_INCOMPLETE_REGEX.search(prev["text"]) or re.match(r"^[a-z]", _speech(row))
+        TRAILING_INCOMPLETE_REGEX.search(prev["text"]) or re.match(r"^[a-z]", text)
+        or _continues_name(prev, row)
     )
 
 
@@ -1945,18 +2039,24 @@ def _target(value: Any) -> float | None:
     raise PlanDraftError("NARRATIVE_INVALID_TARGET: 目标时长必须是正数")
 
 
+def _duration_window(target: float) -> tuple[float, float]:
+    # Form both endpoints from the decimal input before converting to floats.
+    seventh = p0.parse_rational(target) / 7
+    return float(6 * seventh), float(8 * seventh)
+
+
 def _duration_fit(program: float, target: float | None, available: float, speech: float) -> dict[str, Any]:
     # 容差随目标等比变化，210 秒对应 180–240 秒。标注不足，不用重复话轮或空白凑时长。
-    tolerance = target / 7 if target else None
+    lower, upper = _duration_window(target) if target else (0, 0)
     def classify(value):
         if target is None:
             return "UNSPECIFIED"
-        if value < target - tolerance:
+        if value < lower:
             return "UNDER_TARGET"
-        return "OVER_TARGET" if value > target + tolerance else "ON_TARGET"
+        return "OVER_TARGET" if value > upper else "ON_TARGET"
 
     program_status, speech_status = classify(program), classify(speech)
-    if target and available < target - tolerance:
+    if target and available < lower:
         speech_status = "INSUFFICIENT_MATERIAL"
     status = program_status if speech_status == "ON_TARGET" else speech_status
     program_deficit = round(max(0.0, target - program), 3) if target else None
@@ -1966,12 +2066,12 @@ def _duration_fit(program: float, target: float | None, available: float, speech
         "program_sec": round(program, 3), "program_status": program_status, "program_shortfall_sec": program_deficit,
         "speech_sec": round(speech, 3), "speech_status": speech_status, "speech_shortfall_sec": speech_deficit,
         "available_speech_sec": round(available, 3),
-        "target_range_sec": [round(target - tolerance, 3), round(target + tolerance, 3)] if target else None,
+        "target_range_sec": [round(lower, 3), round(upper, 3)] if target else None,
         "shortfall_sec": speech_deficit if speech_status in {"INSUFFICIENT_MATERIAL", "UNDER_TARGET"} else program_deficit,
     }
 
 
-def _speech_metrics(rows: list[dict[str, Any]], option: dict[str, Any]) -> dict[str, Any]:
+def _measure_option(rows, option, target, available):
     """按保留区间与转录的交集计秒。多说话人重叠只计一次，不按整段的主要角色推算。"""
     total = speech = unknown = guest = Fraction(0)
     for k in option["keeps"]:
@@ -1993,13 +2093,15 @@ def _speech_metrics(rows: list[dict[str, Any]], option: dict[str, Any]) -> dict[
             if not active[role]:
                 del active[role]
             prev = t
+    # Classify from the actual intervals; milliseconds in the report are for display only.
+    fit = _duration_fit(float(total), target, available, float(speech))
     return {
         "original_audio_ratio": round(float(speech / total), 4) if total else None,
         "unknown_speaker_ratio": round(float(unknown / speech), 4) if speech else None,
         "interviewee_voice_ratio": round(float(guest / total), 4) if total and speech and not unknown else None,
         "attributed_guest_sec": round(float(guest), 3), "unknown_speaker_sec": round(float(unknown), 3),
-        "speech_sec": round(float(speech), 3),
-    }
+        "speech_sec": fit["speech_sec"],
+    }, fit
 
 
 def _report_fit(audit: dict[str, Any], fit: dict[str, Any]) -> None:
@@ -2059,19 +2161,20 @@ def audit_plan_narrative(research: dict[str, Any], plan: dict[str, Any], *,
             result["status"] = "WARN"
     if not any(d["code"] == "MISSING_TIMED_EVIDENCE" for d in result["defects"]):
         rows = _normalize_transcript_rows(research)
-        result["speech_metrics"] = _speech_metrics(rows, option)
         comparison = (plan.get("structural_options") or {}).get("option_comparison") or {}
-        _report_fit(result, _duration_fit(
-            float(sum(e - s for s, e in map(_span, option["keeps"]))),
-            _target(plan.get("target_duration_sec", comparison.get("target_duration_sec"))), _available_seconds(rows),
-            result["speech_metrics"]["speech_sec"],
-        ))
+        target = _target(plan.get("target_duration_sec", comparison.get("target_duration_sec")))
+        result["speech_metrics"], fit = _measure_option(rows, option, target, _available_seconds(rows))
+        _report_fit(result, fit)
     return result
 
 
-def _available_seconds(rows: list[dict[str, Any]]) -> float:
+def _speech_duration(rows: list[dict[str, Any]]) -> Fraction:
     spans = _merge_intervals([(r["start"], r["end"]) for r in rows if _is_lexical(r["text"])])
-    return float(sum(e - s for s, e in spans))
+    return sum((e - s for s, e in spans), Fraction(0))
+
+
+def _available_seconds(rows: list[dict[str, Any]]) -> float:
+    return float(_speech_duration(rows))
 
 
 def _compare_options(research: dict[str, Any], doc: dict[str, Any], target: Any, *,
@@ -2092,8 +2195,7 @@ def _compare_options(research: dict[str, Any], doc: dict[str, Any], target: Any,
         oid = opt["option_id"]
         audit = audits[oid] = audit_narrative_coherence(research, opt, frame=frame, source_words=source_words,
                                                        structure=doc)
-        metrics = _speech_metrics(rows, opt)
-        fit = _duration_fit(opt["estimated_duration_sec"], target, available, metrics["speech_sec"])
+        metrics, fit = _measure_option(rows, opt, target, available)
         _report_fit(audit, fit)
         keeps = opt["keeps"]
         details = {
@@ -2119,6 +2221,32 @@ _STOP_WORDS = set("the and with this that they them their for from about when wh
 def _topic_words(text: str) -> set[str]:
     return {w for w in _text_token_set(text) if (len(w) >= 3 or re.search(r"[\u4e00-\u9fff]", w))
             and w not in _STOP_WORDS}
+
+
+def _same_chapter(left, right):
+    # Older callers only supply a title. Do not infer identity from matching
+    # titles once the transcript provides distinct chapter intervals.
+    if "chapter_id" in left or "chapter_id" in right:
+        return ("chapter_id" in left and "chapter_id" in right
+                and left["chapter_id"] == right["chapter_id"])
+    return left.get("chapter") == right.get("chapter")
+
+
+def _nearby_setup(rows, previous, current):
+    start = previous["indices"][-1] + 1
+    end = current["indices"][0]
+    gap = current["start"] - previous["end"]
+    # Compare source intervals before either adjacency shortcut. Two different
+    # chapters can have the same heading, or have no heading at all.
+    if not _same_chapter(previous, current):
+        return False
+    if start == end:
+        return 0 <= gap <= 8
+    # Bridge only a short gap made entirely of non-speech. These rows stay
+    # outside both KEEP intervals and never count towards the speech budget.
+    return (0 <= gap <= 2
+            and all(previous["end"] <= r["start"] < r["end"] <= current["start"]
+                    and not _is_lexical(r["text"]) for r in rows[start:end]))
 
 
 def _story_units(
@@ -2197,13 +2325,18 @@ def _story_units(
         if (left in unsafe or right in unsafe or TRAILING_INCOMPLETE_REGEX.search(_speech(rows[indices[-1]]))
                 or _needs_reply(_speech(rows[indices[-1]]))):
             continue
-        chapter = next((str(ch.get("title") or ch.get("summary") or "") for ch in chapters if isinstance(ch, dict)
-                        and float(ch.get("start", 0)) <= float((left + right) / 2) < float(ch.get("end", 0))), "")
+        midpoint = float((left + right) / 2)
+        chapter_id, chapter = next(
+            ((idx, str(ch.get("title") or ch.get("summary") or "")) for idx, ch in enumerate(chapters)
+             if isinstance(ch, dict) and float(ch.get("start", 0)) <= midpoint < float(ch.get("end", 0))),
+            (None, ""),
+        )
         txt = " ".join(_speech(rows[i]) for i in indices)
         roles = {_infer_row_attribution(rows[i], graph["primary_guest_speaker"]) for i in indices}
         units.append({
             "indices": indices, "start": left, "end": right, "duration": float(right - left),
-            "chapter": chapter, "text": txt, "terms": _topic_words(txt + " " + chapter),
+            "speech_duration": _speech_duration([rows[i] for i in indices]),
+            "chapter_id": chapter_id, "chapter": chapter, "text": txt, "terms": _topic_words(txt + " " + chapter),
             "question": _is_question(txt), "turn": bool(TURNING_REGEX.search(txt) or PIVOT_REGEX.search(txt)),
             "qualifier": _qualifies(txt), "causal": bool(CAUSAL_REGEX.search(txt)),
             "conclusion": bool(CONCLUSION_REGEX.search(txt)),
@@ -2218,6 +2351,12 @@ def _story_units(
     terms = [_topic_words(goal or ""), _topic_words(str((research.get("analysis") or {}).get("overview", "")))]
     repeated = Counter(w for u in units for w in u["terms"])
     for i, u in enumerate(units):
+        # A marked follow-up may refer to the event in the preceding turn.
+        # Respect explicit chapter changes and gaps in usable source material.
+        first = u["indices"][0]
+        u["break_before"] = first in boundaries
+        u["needs_setup"] = bool(i and u["contextual_open"] and first not in boundaries
+                                and _nearby_setup(rows, units[i-1], u))
         echo = sum(1 / repeated[w] for w in u["terms"] & units[-1]["terms"]) if i != len(units)-1 else 0
         recurring = sum(1 for w in u["terms"] if 2 <= repeated[w] <= max(3, len(units)//3))
         relevance = sum(min(5, len(t & u["terms"])) * weight for t, weight in zip(terms, (3, 1)))
@@ -2242,19 +2381,67 @@ def _anchor_units(rows, units, anchors):
     return selected
 
 
+def _can_lead(unit, first_line):
+    return not unit["contextual_open"] and unit["text"].strip().casefold() != first_line
+
+
+def _marked_scope(units, marks, target):
+    """Preserve source marks and their setup, without treating a default budget as a user target."""
+    required = dict.fromkeys(marks)
+    for i in marks:
+        while units[i]["needs_setup"] and i - 1 not in required:
+            i -= 1
+            required[i] = None
+    if target is None or not required:
+        return tuple(required), False
+    lower, upper = _duration_window(target)
+    if float(sum(units[i]["speech_duration"] for i in required)) < lower:
+        return tuple(required), False
+    if len(required) == 1:
+        # Preserve the hard stop for a single marked unit that fills the entire cut.
+        return tuple(required), units[next(iter(required))]["duration"] >= target
+
+    # Both versions must share an actual reordering. When no marked group can
+    # lead B, try one adjoining statement before ruling the second version out.
+    ordered = sorted(required)
+    first_line = units[ordered[0]]["text"].strip().casefold()
+    if (not any(units[i]["needs_setup"] for i in ordered)
+            or any(_can_lead(units[i], first_line) for i in ordered[1:])):
+        return tuple(required), True
+    total = sum(units[i]["end"] - units[i]["start"] for i in ordered)
+    for j, edge in ((ordered[-1] + 1, ordered[-1]), (ordered[0] - 1, ordered[0])):
+        if not 0 <= j < len(units):
+            continue
+        extra = units[j]
+        left, right = units[min(j, edge)], units[max(j, edge)]
+        if (right["indices"][0] != left["indices"][-1] + 1 or right["start"] - left["end"] > 2
+                or right["break_before"] or not _same_chapter(left, right) or extra["editorial"]
+                or float(total + extra["end"] - extra["start"]) > upper
+                or not _can_lead(extra, first_line) or right["contextual_open"]
+                or re.match(r"^(?:hi|hello|welcome|thanks?|thank you|farewell|goodbye|bye)\b|"
+                            r"^(?:你好|欢迎|谢谢|感谢|再见)", extra["text"], re.I)):
+            continue
+        required[j] = None
+        break
+    return tuple(required), True
+
+
 def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool,
-                first_choice: tuple[int, ...] = (), required: tuple[int, ...] = ()) -> tuple[int, ...]:
+                first_choice: tuple[int, ...] = (), required: tuple[int, ...] = (),
+                marked_only: bool = False) -> tuple[int, ...]:
     """在目标时长内组合完整单元。保留相邻语境，并为另一版寻找可独立前置的问答或转折。"""
     # 每个时长桶分别保留连续和跳剪路径，避免逐句枚举所有子集。
     quantum = max(0.2, target / 250)
-    limit = max(target * (8/7), sum(sorted(u["duration"] for u in units)[:2]))
-    required_duration = sum(units[i]["duration"] for i in required)
-    if required and required_duration > target * (8/7):
+    lower, upper = _duration_window(target)
+    limit = upper if required else max(upper, sum(sorted(u["duration"] for u in units)[:2]))
+    required_duration = float(sum(units[i]["end"] - units[i]["start"] for i in required))
+    if required and required_duration > upper:
         raise PlanDraftError(f"ANCHOR_BUDGET: 关键发言连同完整语境至少需要 {required_duration:.1f} 秒，"
                              f"超出 {target:g} 秒目标的允许范围。请加长目标时长或减少标记。")
     paths = {(0, False, 0): (0.0, 0.0, ())}
     for i, u in enumerate(units):
         next_paths = {}
+        choices = (True,) if i in required else (False,) if marked_only else (True, False)
         base = (u["relevance"] + 2 * u["guest"] + 3 * u["has_answer"] + 2 * u["causal"]
                 + 2 * u["turn"] + 1 * u["qualifier"] - 4 * u["editorial"])
         if alternative:
@@ -2266,9 +2453,6 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
             if seq and adjacent:
                 prev = units[seq[-1]]
                 adjacent = (u["indices"][0] == prev["indices"][-1] + 1 and u["start"] - prev["end"] <= 2)
-            # Do not add unrelated passages only to differentiate two arrangements
-            # once the designated speech itself covers the requested duration.
-            choices = (True,) if i in required else (False,) if required_duration >= target else (True, False)
             for take in choices:
                 duration = length + u["duration"] if take else length
                 if duration > limit + 1e-8:
@@ -2300,9 +2484,12 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
             first_line = units[first_choice[0]]["text"].strip().casefold()
 
             def can_open(idx: int) -> bool:
-                return not units[idx]["contextual_open"] and units[idx]["text"].strip().casefold() != first_line
+                return _can_lead(units[idx], first_line)
 
-            hooks = [idx for idx in seq[1:-1] or seq[1:] if can_open(idx)]
+            if required and required[0] in seq[1:] and can_open(required[0]):
+                hooks = [required[0]]
+            else:
+                hooks = [idx for idx in seq[1:-1] or seq[1:] if can_open(idx)]
             if not hooks and len(seq) > 2 and can_open(seq[-1]):
                 hooks = [seq[-1]]
             if hooks:
@@ -2311,10 +2498,14 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
                     return (4 * unit["has_answer"] + 3 * unit["turn"] + 2 * unit["qualifier"]
                             + 5 * bool(re.search(r"\b(?:why|how)\b|为什么|为何|如何", unit["text"], re.I))
                             + unit["relevance"] + min(2, unit["duration"] / 10))
-                # The first marked group leads the flashback only if it can stand on its own.
-                hook = required[0] if required and required[0] in hooks else max(hooks, key=hook_value)
+                hook = max(hooks, key=hook_value)
                 score += 0.4 * hook_value(hook)
-                seq = (hook,) + tuple(j for j in seq if j != hook)
+                # Move an event together with the follow-up questions that refer to it.
+                start = seq.index(hook)
+                end = start + 1
+                while end < len(seq) and seq[end] == seq[end-1] + 1 and units[seq[end]]["needs_setup"]:
+                    end += 1
+                seq = seq[start:end] + seq[:start] + seq[end:]
             shared = sum(units[j]["duration"] for j in seq if j in first_choice)
             union = sum(units[j]["duration"] for j in set(seq) | set(first_choice))
             if units[seq[0]]["text"].strip().casefold() == first_line or (shared / union >= 0.85 and tuple(sorted(seq)) == seq):
@@ -2322,9 +2513,15 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
             # 资料充足时优先对照另一条证据链。短访谈允许整组问答重新编排。
             if shared / union >= 0.85:
                 score -= 4
+        if required:
+            length = float(sum(units[i]["end"] - units[i]["start"] for i in seq))
+            if length > upper:
+                continue
         delta = abs(length - target)
         score += units[seq[-1]]["closing_value"] - (20 + target / 2) * delta / target
-        candidates.append((delta <= target / 7 + 1e-8, score, -delta, seq))
+        fits = lower <= length <= upper
+        speech_fits = not required or float(sum(units[i]["speech_duration"] for i in seq)) >= lower
+        candidates.append((fits and speech_fits, fits, score, -delta, seq))
     if not candidates and required:
         raise PlanDraftError("ANCHOR_BUDGET: 关键发言和必要语境无法同时组成两个不同版本。请加长目标时长或调整关键发言。")
     if not candidates:
@@ -2402,10 +2599,26 @@ def suggest_dual_structural_options(
     graph = build_deep_narrative_graph(research)
     words = _lexical_words(research, source_words)
     units = _story_units(rows, graph, words, research, goal, breaks=break_before_seconds)
-    budget = target or min(210.0, _available_seconds(rows))
     marks = _anchor_units(rows, units, anchor_seconds)
-    a = _plan_units(units, budget, alternative=False, required=tuple(marks))
-    b = _plan_units(units, budget, alternative=True, first_choice=a, required=tuple(marks))
+    required, marked_only = _marked_scope(units, marks, target)
+    budget = target or min(210.0, _available_seconds(rows))
+    if target is None and required:
+        # A setup and its follow-up may be two groups but only one possible
+        # opening. Allow room for a different lead without relaxing a user limit.
+        ordered = sorted(required)
+        first = ordered[0]
+        opening = units[first]["text"].strip().casefold()
+        minimum = sum(units[i]["end"] - units[i]["start"] for i in ordered)
+        if not any(_can_lead(units[i], opening) for i in ordered[1:]):
+            extra = (u["end"] - u["start"] for i, u in enumerate(units)
+                     if i not in required and (
+                         (i > first and _can_lead(u, opening))
+                         or (i < first and not u["contextual_open"]
+                             and _can_lead(units[first], u["text"].strip().casefold()))))
+            minimum += min(extra, default=Fraction(0))
+        budget = max(budget, float(minimum))
+    a = _plan_units(units, budget, alternative=False, required=required, marked_only=marked_only)
+    b = _plan_units(units, budget, alternative=True, first_choice=a, required=required, marked_only=marked_only)
     opt_a = _build_option(rows, units, a, False, goal)
     opt_b = _build_option(rows, units, b, True, goal)
     doc = build_dual_structural_options(

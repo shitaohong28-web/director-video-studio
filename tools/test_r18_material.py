@@ -450,6 +450,67 @@ class AutomaticClearanceCoverage(unittest.TestCase):
 
 
 class BurnedPreview(unittest.TestCase):
+    def test_caption_select_keeps_every_frame_without_a_deep_sum(self):
+        import re
+        import interview_signals as sig
+        for n in (1, 16, 17, 94, 100, 101, 104, 256, 257, 1200):
+            frames = [7 + i * 31 for i in range(n)]
+            cues = [(i, str(i) + lang) for i in frames for lang in ("_EN", "_ZH")]
+            expr = sig._caption_select(cues)
+            self.assertEqual([int(f) for f in re.findall(r"eq\(n,(\d+)\)", expr)], frames)
+            stack = [1]
+            for c in re.sub(r"eq\(n,\d+\)", "x", expr):
+                if c == "(":
+                    stack.append(1)
+                elif c == ")":
+                    self.assertLessEqual(stack.pop(), 16)
+                elif c == "+":
+                    stack[-1] += 1
+                else:
+                    self.assertEqual(c, "x")
+            self.assertEqual(len(stack), 1)
+            self.assertLessEqual(stack[0], 16)
+        with self.assertRaisesRegex(ValueError, "no sample frames"):
+            sig._caption_select([])
+
+    def test_two_line_repair_preserves_quotes_width_and_both_languages(self):
+        import subtitle_guard as sg
+        for text, width, join in (
+            ('After the flood, the team said "Shelter!"', 22, " "),
+            ("Before sunset, survivors needed hospitalization.", 18, " "),
+            ("实地探访的最后一天我们一起测试了GPS。", 18, ""),
+        ):
+            lines = sg.reflow_subtitle_text(text, max_units_per_line=width)["lines"]
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(join.join(lines), text)
+            self.assertTrue(all(sg.display_units(row) <= width for row in lines))
+            self.assertTrue(all(any(ch.isalnum() for ch in row) for row in lines))
+
+    def test_line_wrap_keeps_both_edges_of_a_short_quote_attached(self):
+        import subtitle_guard as sg
+        for text in ("The old station manager said “Go” and moved.",
+                     "The station manager whispered “Go” and moved.",
+                     "The old station manager said (Go) and moved.",
+                     "The old station manager said ‘Go’ and moved."):
+            with self.subTest(text=text):
+                lines = sg.reflow_subtitle_text(text)["lines"]
+                self.assertEqual(len(lines), 2)
+                self.assertNotIn(lines[0][-1], "“‘(")
+                self.assertNotIn(lines[1][0], "”’)")
+                self.assertEqual(" ".join(lines), text)
+                self.assertTrue(all(sg.display_units(row) <= 18 for row in lines))
+
+    def test_english_suffix_stays_with_word_when_wrapping_and_rejoining(self):
+        import subtitle_guard as sg
+        for suffix in (".", "—", "!", "?!", "…", ",”", ".)", "’"):
+            text = "Every marker names a single frame" + suffix
+            width = sg.display_units(text[:-len(suffix)])
+            result = sg.reflow_subtitle_text(text, max_units_per_line=width)
+            self.assertEqual(result["line_count"], 2)
+            self.assertEqual(" ".join(result["lines"]), text)
+            self.assertTrue(result["lines"][-1].endswith("frame" + suffix))
+            self.assertTrue(all(sg.display_units(row) <= width for row in result["lines"]))
+
     def setUp(self):
         from fractions import Fraction as F
         import studio_interview_draft as entry
