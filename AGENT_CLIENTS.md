@@ -1,14 +1,16 @@
 ﻿# 在常用的 AI 助手中使用 Director
 
+Mac 用户请按 [Mac 配置说明](MACOS.md) 启动，打开「接入 Agent」并生成独立配置。Mac 客户端和 Windows 共用工具名和任务编号格式。下面的 PowerShell、注册表及自动写入个人配置的步骤仅适用于 Windows。
+
 首次使用请先解压，双击 `Studio.cmd`，配置文字或试剪环境。进入 **接入 Agent**。没有外部账号也能使用工作室。
 
 | 操作 | 能确认什么 |
 | --- | --- |
 | 测试本机 MCP | 启动本机服务，列出 5 个工具并读取状态。不会新建试用记录 |
-| 实跑示例 | 用本机 MCP 或 DeepSeek 格式的函数宿主执行一组真实工具调用，新建虚构示例并按编号复查。全程无需模型 |
-| 核对回执 | 输入 20 位任务编号，核对本机记录、该次摘要和输出文件。需先在同一连接完成下面的调用 |
+| 本机实跑示例 | 只读检查所选客户端配置，再用内置命令执行虚构示例并按编号复查。全程无需模型 |
+| 核对回执 | 输入 20 位任务编号，核对本机记录、摘要、文件、所选协议及可用的客户端名称提示 |
 
-选择 DeepSeek 后，「实跑示例」使用本机函数宿主。其他选项使用本机 MCP。**第三方客户端仍需本人检查信任提示和工具权限。** 切换下拉选项不会代替你启动或登录客户端。
+选择 DeepSeek 后，演练使用本机 JSONL 函数连接。其他选项使用本机 MCP。配置状态与本机演练结果分开显示，即使配置缺失或有冲突，也能测试内置工具。**第三方客户端仍需本人检查信任提示和工具权限。** 切换下拉选项不会代替你启动或登录客户端。
 
 ## 用一份虚构访谈确认连接
 
@@ -27,9 +29,9 @@
 
 收到摘要后，请在窗口的「所有记录」按任务编号打开对比页。工具摘要不含完整原话，也不会替你确认内容。可在「访谈选段」导入同一份稿件、设置相同时长并核对选项，或按本文后面的单次许可流程继续。带主题、必留位置或双语的任务请保持原有参数，按对应入口重新核对。
 
-若已有支持独立子 Agent 的主会话，并已配置完整审片运行时，可在该会话使用下面的指令。只在有权限分享限定文字与测量摘要时使用。
+Windows 上的原生 Codex 主控可使用[便携版预览审片](DEPENDENCIES.md#便携版预览审片)。在「环境配置」中选装审片工具，再把原片和同一次生成的预览文件路径告诉主控。只在有权限分享限定文字与测量摘要时使用。
 
-> 你是 Director。按项目 AGENTS.md 接手这次已完成的预览，核对原片、选段和字幕身份。使用 preview-review。先派一个无历史上下文的审片员，只看允许的初评材料。封存初评，再派另一位回查原片时间码。给我有依据的修改建议和需本人看听的位置。遇到缺环境、缺权限或无法独立派工请列出具体缺项。不要模拟审片员，不做 FINAL，不发布。
+> 你是 Director。按项目 AGENTS.md 接手这次已完成的预览，核对原片、选段和字幕身份。便携版按 DEPENDENCIES.md 使用 review-setup --check、review-start 和 review-task。若已在完整制作环境内，则使用 preview-review。先派一个无历史上下文的审片员，只看允许的初评材料。封存初评，再派另一位回查原片时间码。给我有依据的修改建议和需本人看听的位置。遇到缺环境、缺权限或无法独立派工请列出具体缺项。不要模拟审片员，不做 FINAL，不发布。
 
 ## 客户端选择
 
@@ -80,17 +82,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable 
 
 工作室窗口自己也是本机 MCP 客户端。用窗口生成方案或直接试剪时，它会先检查就绪状态，在同一个连接内读取新任务摘要，再把编号填入「接入 Agent」。点「核对回执」可以检查本机文件。窗口报告的客户端提示为 `director-desktop`。若试剪期间连接中断，请先查「所有记录」，不要重复签发。
 
-在解压目录打开 PowerShell。以下两条命令可任选一条，每次都会在本机创建独立的虚构示例。
+在解压目录打开 PowerShell。先把 `$client` 改成需要检查的选项。首条检查只读，第二条额外创建一份虚构示例并回读。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --exercise mcp
-powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --exercise deepseek
+$client = 'claude'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --client $client
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --client $client --exercise
 ```
+
+| `--client` | 只读核对的对象 |
+| --- | --- |
+| `claude`、`vscode` | 安装生成的 Claude Code、VS Code 独立项目中 `director-video` 的注册项。另选项目时请用 `connect ... --project` 单独核对 |
+| `codex`、`gemini`、`antigravity` | 对应的当前用户配置，与 `portable connect` 预览使用同一个检查 |
+| `mcp`、`deepseek` | 本机 MCP 或函数配置模板，无法得知其他程序是否已导入 |
+
+`config.status` 的 `MATCH` 表示配置与当前工具一致。`MISSING` 表示缺文件，`ENTRY_MISSING` 表示缺服务条目，`CONFLICT` 表示存在不同设置。遇到 `INVALID` 或 `UNAVAILABLE` 请检查文件格式、目录和权限。检查和演练均不会执行配置中的命令、输出原设置或改写配置。旧用法 `--exercise mcp` 和 `--exercise deepseek` 仍可用，只检查内置适配器，不绑定某个客户端。
 
 如需追加自己的稿件，把已获准的文件放进收件箱，指定与实际文件完全一致的名称。下面的命令会同时生成演示记录和这份稿件的记录。只需本机处理时可以直接使用这条命令。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --exercise mcp --transcript '访谈.srt' --target-duration-sec 60 --option B
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --client $client --exercise --transcript '访谈.srt' --target-duration-sec 60 --option B
 ```
 
 `EXERCISE_OK` 表示本地宿主已实调工具并核对同一任务的结果。看 `demo.run_id`、`plan.run_id` 和 `plan.status`。没有可靠时间码时会返回 `TIMECODES_REQUIRED`，可用素材不足时会返回 `MORE_MATERIAL_REQUIRED`。这两种结果都需要补充材料。只有 `PROPOSALS_READY` 才有正式对比页。脚本仅按内置定义启动本机工具，已修改的个人客户端设置不会被执行。
@@ -99,26 +110,42 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable 
 
 ```powershell
 $run = Read-Host '输入本次任务的 20 位编号'
-powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --verify-run $run
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable check-agents --client $client --verify-run $run
 ```
 
-在同一 MCP 连接内查到就绪状态、新建演示、读稿或获准的试剪任务、复查同一编号的摘要后，工作室会在 `workspace/.client-receipts/` 另存一份本机回执。不会改写任务内容。回执记录工具名、协议、客户端类别提示、编号和散列，不保存原文、文件名、完整路径、密钥或许可。核对会重新读取该编号的摘要，检查列出的输出文件和该次导入的文字快照。之后替换收件箱里的文件不会改变已导入的快照。
+在同一 MCP 或 JSONL 函数连接内查到就绪状态、新建演示、读稿或获准的试剪任务、复查同一编号的摘要后，工作室会在 `workspace/.client-receipts/` 另存一份本机回执。不会改写任务内容。回执记录工具名、协议、客户端类别提示、演练选项、编号和散列，不保存原文、文件名、完整路径、密钥或许可。核对会重新读取该编号的摘要，检查列出的输出文件和该次导入的文字快照。之后替换收件箱里的文件不会改变已导入的快照。
 
 - `RECEIPT_MATCH` 表示上述本机内容一致。`client_hint` 来自连接时自报的名称，身份保持 `UNVERIFIED`。回执没有第三方签名。确认具体客户端还需对照它自己的工具记录。回执无法证明它是否用了在线模型、是否完成独立审片或已取得本人批准。
+- `source` 为 `LOCAL_EXERCISE`、`LOCAL_DESKTOP` 或 `LOCAL_SDK_CHECK` 表示本机演练、工作室窗口或 SDK 检查。核对助手时，请填入助手自己的编号。`MCP_SESSION` 的 `client_match=HINT_MATCH` 只表示自报名称相符，`UNKNOWN` 表示无法识别。`FUNCTION_SESSION` 和通用 MCP 仅比较协议，返回 `PROTOCOL_ONLY`。
+- `RECEIPT_CLIENT_MISMATCH` 表示连接名称提示或本机演练选项和当前选择不同。`RECEIPT_PROTOCOL_MISMATCH` 表示函数和 MCP 类型不符。请核对选择与编号，无需重做试剪。不带 `--client` 的 `--verify-run` 仅检查本机完整性，返回 `NOT_REQUESTED`。
 - `RECEIPT_MISSING` 表示没有此编号的完整回执。常见情况包括连接中途重启、没有先查状态、漏掉摘要、旧版任务或回执目录不可写。可在同一连接重新用虚构示例试一次。无需重新试剪。
 - `RECEIPT_MISMATCH` 表示记录、文件或路径未通过核对。先检查任务编号、原记录及工作区完整性，保留现有文件。
 
 ### DeepSeek 等函数调用宿主
 
-在宿主中把 `tools.json` 解析为函数定义数组。取得模型返回的一个 `tool_calls` 元素，检查工具及参数，确认用户允许后，直接启动 `dispatch.json` 指定的可执行文件和参数数组。将单个元素以 UTF-8 JSON 写入标准输入并关闭输入。检查退出状态和输出的 `role`、`tool_call_id`、`content`。是否将结果发回模型由宿主和本人决定。多次调用逐个处理，保留原始调用编号，不重复执行试剪。
+把 `clients/DeepSeek/tools.json` 作为函数定义数组，核对 `serve-functions.json` 中的程序和参数。每个宿主会话只启动一个进程，直接传参数数组。也可用下面的便携命令启动同一接口。只接受获准的工具调用，是否向模型发送摘要由宿主和本人决定。
 
-`--exercise deepseek` 使用内置函数定义，逐次启动适配器，核对每次返回的角色、调用编号和内容，再用实际收到的任务编号复查。`model_request` 和 `native_reviewer` 都是 `NOT_RUN`。单独的 `dispatch` 每次只处理一条消息，外部函数宿主需保留自己的调用记录。以下命令可单独测试消息格式。
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable serve-functions
+```
+
+按顺序逐行输入，每次等一行响应。第三行的 `0123456789abcdef0123` 换成第二行响应 `content` 中的 `run_id`。
+
+```jsonl
+{"id":"s1","type":"function","function":{"name":"studio_status","arguments":"{}"}}
+{"id":"d1","type":"function","function":{"name":"studio_demo","arguments":"{\"option\":\"B\"}"}}
+{"id":"r1","type":"function","function":{"name":"studio_summary","arguments":"{\"run_id\":\"0123456789abcdef0123\"}"}}
+```
+
+每行是一个完整的 `tool_calls` 元素。保留原始调用编号，逐条检查 `role=tool`、相同的 `tool_call_id`，再将 `content` 解析成 JSON。请求格式错误会返回顶层 `error`。工具拒绝和重复编号会在 `content` 里返回 `error`。连接可继续使用，切勿自动重发试剪。每个连接最多接受 4096 个不同编号，完成后关闭标准输入并检查退出状态。只知道它是本机函数连接，无法据此认定调用方使用了 DeepSeek 或任何模型。
+
+兼容单次调用的 `dispatch.json` 和 `portable dispatch` 仍然有效。每次发送一条消息后关闭输入，跨进程调用无法形成连续会话回执。可单独测试消息格式。
 
 ```powershell
 '{"id":"demo-1","type":"function","function":{"name":"studio_status","arguments":"{}"}}' | powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable dispatch
 ```
 
-标准输入最多 64 KiB。Windows PowerShell 5.1 管道传中文时，请在当前终端把 `$OutputEncoding` 设为 `[Text.UTF8Encoding]::new($false)`，或由宿主直接发送 UTF-8 字节。
+每个请求最多 64 KiB，JSONL 包含换行符。Windows PowerShell 5.1 管道传中文时，请在当前终端把 `$OutputEncoding` 设为 `[Text.UTF8Encoding]::new($false)`，或由宿主直接发送 UTF-8 字节。
 
 ### 由本人签发试剪许可
 

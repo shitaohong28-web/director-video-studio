@@ -541,6 +541,14 @@ def _detect_asr_word_timing_gaps(
     }
 
 
+def _verified_final(manifest, delivery):
+    receipt = manifest.get("freeze")
+    return (manifest.get("state") == "FINALIZED" and isinstance(receipt, dict)
+            and delivery.get("delivery_status") == "FINALIZED" and delivery.get("freeze") == receipt
+            and (delivery.get("certification") or {}).get("certified") is True
+            and (delivery.get("certification") or {}).get("status") == "FINALIZED")
+
+
 def _build_stage_pipeline(manifest: dict[str, Any], delivery: dict[str, Any]) -> list[dict[str, Any]]:
     stages = manifest.get("stages") if isinstance(manifest.get("stages"), dict) else {}
     audit = manifest.get("audit") if isinstance(manifest.get("audit"), list) else []
@@ -561,8 +569,12 @@ def _build_stage_pipeline(manifest: dict[str, Any], delivery: dict[str, Any]) ->
             st = "DONE" if appr.get("status") == "APPROVED" else "HUMAN_REQUIRED"
             detail = appr.get("status", "PENDING_HUMAN_APPROVAL")
         elif key == "finalization":
-            st = "DONE" if manifest.get("state") == "FINALIZED" else "PENDING"
-            detail = (manifest.get("freeze") or {}).get("transaction_id", "未冻结")
+            if _verified_final(manifest, delivery):
+                st, detail = "DONE", delivery["freeze"].get("transaction_id") or "已核对历史冻结文件"
+            elif manifest.get("state") == "FINALIZED" or "FINAL_FREEZE_IN_PROGRESS" in delivery.get("delivery_blockers", []):
+                st, detail = "BLOCKED", (delivery.get("certification") or {}).get("error") or "冻结事务尚未完成"
+            else:
+                st, detail = "PENDING", "未冻结"
         else:
             rec = stages.get(key) or {}
             st = rec.get("status") or "PENDING"
@@ -1112,7 +1124,9 @@ def build_agent_topology(
             "inputs_summary": f"token={delivery.get('candidate_token') or '尚未生成认证候选'}",
             "outputs_summary": f"approval={appr['status']}, freeze={bool(delivery.get('freeze'))}",
             "evidence_basis": "continuous_audiovisual_viewing=HUMAN_REQUIRED（严禁界面或模型代批）",
-            "waiting_for": "NONE" if appr["status"] == "APPROVED" else "HUMAN_FULL_WATCH_AND_EXACT_PHRASE",
+            "waiting_for": ("NONE" if appr["status"] == "APPROVED" or _verified_final(manifest, delivery) else
+                            "HUMAN_FULL_WATCH_AND_EXACT_PHRASE" if delivery.get("exact_approval_phrases") else
+                            "REVIEW_GATE_NOT_READY"),
             "human_lock": True,
             "x": 1084, "y": 145,
             "stage_keys": ["human_approval", "finalization"],
@@ -1153,7 +1167,15 @@ def resolve_current_candidate_media(
     """核验当前 Job 是否存在与当前计划严格绑定的可播放本机候选视频（N87）。"""
     job_root = Path(job).resolve()
     job_id = str(manifest.get("job_id") or job_root.name)
-    is_final = manifest.get("state") == "FINALIZED" and isinstance(manifest.get("freeze"), dict)
+    is_final = manifest.get("state") == "FINALIZED"
+    if ((is_final and not _verified_final(manifest, delivery)) or (not is_final and (
+            manifest.get("freeze") or "FINAL_FREEZE_IN_PROGRESS" in delivery.get("delivery_blockers", [])))):
+        return {
+            "playable": False, "mode": "FINAL_FREEZE_BLOCKED",
+            "reason": (delivery.get("certification") or {}).get("error") or "冻结证据不完整，无法播放本次交付",
+            "url": None, "local_path": None, "sha256": None, "plan_hash": plan_hash,
+            "candidate_token": None, "bytes": 0, "is_static_bundle": static_bundle,
+        }, None
     raw_ref = manifest.get("freeze") if is_final else manifest.get("review")
     if not isinstance(raw_ref, dict) or not raw_ref.get("path"):
         return {
@@ -1212,7 +1234,7 @@ def resolve_current_candidate_media(
             "is_static_bundle": static_bundle,
         }, None
 
-    if not is_final and cand != job_root / "REVIEW_MASTER.mp4":
+    if cand != job_root / ("FINAL_MASTER.mp4" if is_final else "REVIEW_MASTER.mp4"):
         return {
             "playable": False, "mode": "CANDIDATE_BINDING_MISSING",
             "reason": "该路径与本轮登记的审片母带不一致。", "url": None, "local_path": None,
@@ -1677,7 +1699,7 @@ def _workbench_qa(qa):
 def build_job_snapshot(job: Path, *, allow_patch: bool = False, static_bundle: bool = False) -> dict[str, Any]:
     """构建单个 Director Job 的完整只读工作台视图，绝不执行任何写入或媒体解码。"""
     job = Path(job).resolve()
-    d = vd.Director(job)
+    d = vd.Director(job, read_only=True)
     delivery = d.delivery_manifest(verify_sealed_receipt_only=True)
     doctor = p0.diagnose_project(job)
     plan_path = job / p0.PLAN_NAME
@@ -1687,7 +1709,7 @@ def build_job_snapshot(job: Path, *, allow_patch: bool = False, static_bundle: b
     qa = vd.read(qa_path) if qa_path.is_file() else None
     state = p0.load_state(job)
     is_managed = bool(managed_marker(job)) and not has_revision_writer(job)
-    is_frozen = d.m.get("state") == "FINALIZED" or bool(state.get("final_master_frozen"))
+    is_frozen = vd.freeze_started(job, d.m, state)
     can_mutate = bool(allow_patch and not static_bundle and not is_managed and not is_frozen and not doctor["sentinel_present"])
     timeline = _build_timeline_model(job, plan, delivery.get("subtitle_audit") or doctor.get("subtitle_audit"))
     asr_word_timing_gaps = _detect_asr_word_timing_gaps(job, plan, timeline)
@@ -1791,7 +1813,8 @@ def build_job_snapshot(job: Path, *, allow_patch: bool = False, static_bundle: b
             {
                 "role": "Director",
                 "title": "总控与双方案规划",
-                "status": d.m.get("state") or "INTAKE",
+                "status": ("BLOCKED" if is_frozen and not _verified_final(d.m, delivery)
+                           else d.m.get("state") or "INTAKE"),
                 "detail": f"计划 rev {int((plan or {}).get('patch_revision', 0))} · {len(timeline.get('keeps') or [])} 段保留 · {len(timeline.get('subtitles') or [])} 条字幕",
                 "artifact_hash": (plan_hash or "")[:12] or "NONE",
             },
@@ -1820,7 +1843,11 @@ def build_job_snapshot(job: Path, *, allow_patch: bool = False, static_bundle: b
                 "role": "Human Gate",
                 "title": "最终人工审批边界",
                 "status": human_state,
-                "detail": "UI 绝不代签 FINAL；须人工连续看听后在主对话发送精确批准原话",
+                "detail": ("隔离试剪仅供看听和反馈" if delivery.get("isolated_test") else
+                           "已冻结，工作台只读" if _verified_final(d.m, delivery) else
+                           "冻结证据未通过核对，保留只读状态" if is_frozen else
+                           "须在主对话批准当前版本" if delivery.get("exact_approval_phrases") else
+                           "当前视图只供看听，不能批准 FINAL"),
                 "ui_approval_allowed": False,
             },
         ],
@@ -1874,7 +1901,7 @@ def dry_run_patch(job: Path, patch: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": "Patch 必须是 JSON 对象"}
     try:
         p0.require_no_pending_patch_recovery(job)
-        d = vd.Director(job)
+        d = vd.Director(job, read_only=True)
         d.mutable()
         plan = p0.load_master(job)
         before_hash = p0.sha256_json(plan)

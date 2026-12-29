@@ -63,6 +63,38 @@ def validate_measurements(measured, runs, count, fps, *, strict=False):
     return summary["audio_event_sync"]["status"]
 
 
+def _cut_measurements(measured, runs, fps, joins):
+    """Only numeric reductions from the verified preview. Never attach raw traces or draft notes."""
+    from studio_preview_audit import RATE, locate
+    edges = measured.get("audio_trace", {}).get("join_edges")
+    samples = measured["caption_pixels"]["samples"]
+    turns = measured.get("short_turns", {}).get("items", [])
+    count = measured["frame_count"]
+    result = []
+    for join in joins:
+        index = join["join"]
+        frame = runs[index]["program_frame"]
+        at = join["program_sec"]
+        window = locate({"program_range_sec": [at, at]}, runs, fps, count)
+        left, right = window["listening_range_sec"]
+        # R19/R20 never measured a 30 ms boundary. Silence cannot be inferred.
+        levels = edges[index-1] if edges is not None else None
+        if levels is not None and levels[0] != round(frame * RATE / fps):
+            raise ValueError("剪口采样位置与声轨时间不符。")
+        nearby = sorted((r for r in turns if r["start"] < right and r["end"] > left),
+                        key=lambda r: abs((r["start"] + r["end"]) / 2 - at))
+        result.append(dict(
+            join=index, program_frame=frame, listening_range_sec=[left, right],
+            adjacent_frames=[runs[index-1]["program_frame"],
+                             runs[index+1]["program_frame"] if index+1 < len(runs) else count],
+            source_ranges_sec=window["source_ranges_sec"], edge_samples=levels,
+            caption_sample_frames=sorted({s["frame"] for s in samples
+                                          if left <= s["frame"] / fps < right})[:6],
+            short_turns=[{k: r[k] for k in ("start", "end", "dbfs", "neighbor_dbfs")}
+                         for r in nearby[:2]]))
+    return {"version": 1, "fps": str(fps), "sample_rate": RATE, "cuts": result}
+
+
 def bound_inputs(source, movie):
     from media import read, sha
     from studio_material_preview import captions, timeline, verify_join_scan
@@ -106,7 +138,8 @@ def bound_inputs(source, movie):
         verify_preview_pixels(measured, plan, candidate, fps, count)
         audio_status = validate_measurements(measured, runs, count, fps)
     # The registered timed transcript is an input. It is not a fresh ASR measurement.
-    rows = plan_drafter._normalize_transcript_rows(script)
+    rows = [r for r in plan_drafter._normalize_transcript_rows(script)
+            if plan_drafter._infer_row_attribution(r, None) != "editorial_inference"]
     words = plan_drafter._lexical_words(script)
     windows = measured["audio"]["windows"]
     anchors, edges = [], []
@@ -125,11 +158,15 @@ def bound_inputs(source, movie):
     def limited(items, n):
         return items if len(items) <= n else [items[round(i * (len(items)-1) / (n-1))] for i in range(n)]
     # Minimise the handoff. No paths, complete transcript, option names, scores or author notes.
+    from interview_review import join_context
     facts = {"kind": "REGISTERED_MATERIAL_PREVIEW", "candidate_sha256": candidate,
              "draft_sha256": data["draft_sha256"], "source_sha256": origin,
              "transcript_sha256": plan["research_hash"], "preview_report_sha256": sha(report),
              "source_rows": len(rows), "timed_words_in_input": len(words),
              "source_context": limited(anchors, 20), "run_count": len(runs),
+             "source_join_sample": join_context(runs, fps, rows, limit=12),
+             "source_join_scope": "Input timeline only. Missing registered text does not imply silence. "
+                                  "A backward jump does not describe omitted speech.",
              "program_boundaries": limited(sorted(set(edges)), 14),
              "measured_frames": int(measured["picture"].get("compared_primary_frames", 0)),
              "audio_event_status": audio_status,
@@ -138,6 +175,7 @@ def bound_inputs(source, movie):
                              for row in limited(windows, 30)],
              "scope": "Registered transcript excerpts, not a fresh source ASR, listening or approval. "
                       "Frame measurements refer to the upper area only. Unmeasured sync remains unknown."}
+    facts["cut_measurements"] = _cut_measurements(measured, runs, fps, facts["source_join_sample"])
     # Project exact, forward, unit-rate runs without private draft annotations.
     # Never hand review_segments() a draft or include the editor's creative notes.
     projection = {"segments": [
