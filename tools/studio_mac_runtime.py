@@ -347,6 +347,12 @@ def install(site, plan, *, confirmed=False, model=None, offline=False):
     from studio_mac_guard import doctor
     proof = doctor(site, manifest)
     if proof.get("status") != "PASS":
+        if proof.get("worker_error") == "MAC_RUNTIME_START":
+            raise ValueError("系统未能启动隔离的 Python。请核对 Python 官网安装与当前 macOS 版本，保留系统安全设置。")
+        if proof.get("worker_error") == "MAC_FFMPEG_FEATURE_MISSING":
+            raise ValueError("当前 FFmpeg 缺少字幕滤镜或 H.264 编码器，请检查完整工具包。")
+        if proof.get("worker_error") == "MAC_WHISPER_FEATURE_MISSING":
+            raise ValueError("当前 whisper-cli 不支持带时间的完整转录。请检查 whisper.cpp，或先导入 SRT。")
         raise ValueError("本机媒体隔离检测未通过，仍可使用文字选段。")
     _register(site, manifest)
     verify(site / "preview.json", speech=plan["speech"])

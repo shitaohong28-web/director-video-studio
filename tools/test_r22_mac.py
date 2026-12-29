@@ -359,6 +359,11 @@ class Isolation(unittest.TestCase):
         self.assertTrue(any(str(root / "selected.mov") in arg for arg in result[:-1]))
         self.assertEqual(content.count("file-write*"), 1)
 
+    def test_dyld_can_open_root_directory_not_its_descendants(self):
+        self.assertIn('(allow file-read* (literal "/"))', guard._BASIC)
+        self.assertNotIn('(subpath "/")', guard._BASIC)
+        self.assertIn('(deny network*)', guard._BASIC)
+
     def test_rejects_broad_output_path(self):
         with self.assertRaises(ValueError):
             guard.profile(Path(Path.cwd().anchor), [])

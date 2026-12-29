@@ -36,6 +36,8 @@ _BASIC = """(version 1)
 (allow process-info* (target same-sandbox))
 (allow sysctl-read)
 (allow file-read-metadata)
+; dyld/ignition opens the root directory before Python starts. Literal only.
+(allow file-read* (literal "/"))
 (allow file-read* file-map-executable (subpath "/System") (subpath "/usr/lib"))
 (allow file-read* (subpath "/usr/share")
  (subpath "/Library/Fonts") (subpath "/private/var/db/dyld")
@@ -266,7 +268,8 @@ def run(site, manifest, output, component, args=(), source=None, timeout=180):
     if code or len(raw) > 2 * 1024 * 1024:
         # Do not forward raw stderr, which may contain personal filenames.
         reason = re.findall(rb"\b(?:MAC|SPEECH)_[A-Z_]{3,70}\b", err[-4096:])
-        return {**receipt, "worker_error": reason[-1].decode() if reason else "MAC_WORKER_FAILED"}
+        failure = "MAC_RUNTIME_START" if code < 0 and not raw else "MAC_WORKER_FAILED"
+        return {**receipt, "worker_error": reason[-1].decode() if reason else failure}
     lines = raw.splitlines()
     receipt.update(status="PASS", preflight=json.loads(lines[0]), result=json.loads(lines[-1]))
     verify_receipt(receipt, component)

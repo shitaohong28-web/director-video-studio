@@ -10,11 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
-      DVS_SOURCE: dda0b182c1e51ec678ea130e1930f0ab45019004
+      DVS_SOURCE: 5235b18730e9d9cadf51d921efecd23fcd8fa9cb
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'
@@ -65,70 +65,9 @@ jobs:
           cd 'Studio 测试'
           export PYTHONPATH="$PWD/tools:$PWD/modules/video-director-agent:$PWD/modules/video-reviewer-agent"
           python -B -X utf8 -m unittest -v test_r22_mac test_r22_review test_r22_edit
-      - name: Inspect isolated Python launch on this clean runner
-        shell: bash
-        run: |
-          cd 'Studio 测试'
-          python -I -B -X utf8 - <<'PY'
-          import pathlib, sys, subprocess, tempfile, os
-          from pathlib import Path
-          sys.path.insert(0, str(Path('tools').resolve()))
-          import studio_mac_guard as g
-          print("paths", sys.executable, g._PYTHON, sys.base_prefix, Path(sys.base_prefix).resolve())
-          for p in (g._PYTHON, Path(sys.base_prefix)/"Resources/Python.app/Contents/MacOS/Python"):
-              if p.is_file():
-                  print(p, p.resolve())
-                  subprocess.run(["/usr/bin/otool","-L",str(p)])
-          with tempfile.TemporaryDirectory() as td:
-              d=Path(td).resolve()
-              env=dict(PATH="/usr/bin",HOME=str(d),TMPDIR=str(d),LANG="en_US.UTF-8",LC_CTYPE="UTF-8")
-              cmd=g.profile(d,[])
-              print(cmd[:-1])
-              rules = [
-                  '(allow file-read* (literal "/"))',
-                  '(allow file-read* file-map-executable (subpath "/private/preboot") (subpath "/private/var/db/dyld") (subpath "/Library/Apple") (subpath "/usr/libexec"))',
-                  '(allow file-read* (subpath "/private/var/run") (subpath "/private/var/db/timezone") (subpath "/private/etc"))',
-                  '(allow file-read* (literal "/usr") (literal "/dev") (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/Library"))',
-                  '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center"))',
-                  '(allow file-read* (subpath "/dev"))',
-                  '(allow file-read* (subpath "/private/var/db/eligibilityd") (subpath "/private/var/db/os_eligibility") (subpath "/private/var/db/uuidtext"))',
-                  '(allow file-read* (subpath "/System/Volumes/Preboot") (subpath "/System/Cryptexes") (subpath "/usr/standalone") (subpath "/private/var/db/roots") (subpath "/private/var/db/KernelExtensionManagement"))',
-              ]
-              def boot(extra):
-                  a=[*cmd[:-1],cmd[-1]+"\n"+extra,str(g._PYTHON),"-I","-B","-S","-c","print('python init')"]
-                  return g._run(a,env,d,15)
-              def isolate(ids):
-                  result=boot("\n".join(rules[i] for i in ids))
-                  print("Boot",ids,result)
-                  return result[0]==0
-              found=[i for i in range(len(rules)) if isolate([i])]
-              if not found and isolate(list(range(len(rules)))):
-                  found=list(range(len(rules)))
-                  for i in range(len(rules)):
-                      ids=[n for n in found if n!=i]
-                      if isolate(ids): found=ids
-              print("Minimal",found)
-              print("System profile", boot('(import "system.sb") (deny network*)'))
-          for x in [Path('/usr/share/sandbox/system.sb'), Path('/System/Library/Sandbox/Profiles/system.sb')]:
-              if x.is_file():
-                  print("System rules", [l for l in x.read_text().splitlines() if any(k in l.lower() for k in ['dyld','cryptex','ignition','/private/','(literal "/")','preboot'])][:30])
-          PY
-          sleep 4
-          /usr/bin/log show --last 35s --style compact --predicate 'eventMessage CONTAINS "deny" AND (eventMessage CONTAINS "ython" OR eventMessage CONTAINS "sandbox-exec")' 2>/dev/null | tail -40 || true
-          python - <<'PY'
-          import json,pathlib
-          for base in (pathlib.Path.home()/'Library/Logs/DiagnosticReports',pathlib.Path('/Library/Logs/DiagnosticReports')):
-              for p in sorted(base.glob('*ython*.ips'))[-5:]:
-                  try:
-                      j=json.loads(p.read_text().split('\n',1)[1])
-                      print(p.name, j.get('termination'),j.get('asi'),[x.get('symbol') for x in j.get('threads',[{}])[0].get('frames',[])[:15]])
-                  except Exception: pass
-          PY
-      - name: Finish startup-only diagnostics
-        run: echo 'Startup diagnostics recorded'
       - name: Install public media utilities on the throwaway runner
         id: dependencies
-        if: false
+        if: always() && steps.py.outcome == 'success'
         shell: bash
         run: |
           set -eu
