@@ -78,6 +78,10 @@ def _review_receipt(receipt):
         raise bridge.Refused("ACL_UNVERIFIED", "无法确认权限回收，请检查本机隔离记录。")
     if receipt.get("status") != "PASS":
         details = str(receipt.get("worker_error", ""))
+        if sys.platform == "darwin":
+            from studio_mac_guard import MEMORY_ERRORS
+            if details in MEMORY_ERRORS:
+                raise bridge.Refused(details, MEMORY_ERRORS[details])
         cause = next((s for s in MESSAGES if s in details), "SPEECH_TRANSCRIBE_FAILED")
         raise bridge.Refused(cause, MESSAGES[cause])
     if sys.platform == "darwin":

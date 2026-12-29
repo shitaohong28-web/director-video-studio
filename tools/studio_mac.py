@@ -40,6 +40,37 @@ def demo(workspace):
     return dict(status="MAC_TEXT_READY", tools=tools, task=task, verification=proof["status"])
 
 
+def environment(workspace, *, probe_media=False):
+    """Installation plans describe choices. Only a verified local probe can report readiness."""
+    site = workspace.parent
+    config = site / "preview.json"
+    registered = os.path.lexists(config)
+    initial = "NOT_CHECKED" if registered else "NOT_CONFIGURED"
+    features = {"text": "READY", "preview": initial, "speech": initial}
+    result = {"tools": clients.check_bridge(workspace), "status": "TEXT_READY",
+              "isolation": "NOT_RUN", "features": features}
+    if probe_media and registered:
+        manifest = mac.verify(config)
+        proof = mac.verify_isolation(site, manifest)
+        result["memory"] = proof.get("memory")
+        result.update(status="MEDIA_READY", isolation="PASS")
+        features["preview"] = "READY"
+        features["speech"] = "READY" if "model_sha256" in manifest else "NOT_CONFIGURED"
+    if not probe_media:
+        result["install_options"] = {"preview": mac.inspect_setup(site),
+                                     "speech": mac.inspect_setup(site, speech=True)}
+    return result
+
+
+def environment_message(result):
+    flags = result["features"]
+    intro = f"已连通 {len(result['tools'])} 个工具。文字选段已就绪。"
+    if flags["preview"] != "READY":
+        return intro + "要生成 MP4，请配置试剪。没有字幕可直接选「配置自动字幕」。"
+    return intro + "试剪隔离自检通过。" + ("自动字幕已就绪。" if flags["speech"] == "READY"
+                                          else "自动字幕尚未配置，可导入 SRT。")
+
+
 def previous(task):
     if task.get("status") != "PROPOSALS_READY":
         raise ValueError("请先生成可用的 A / B 方案。")
@@ -408,18 +439,9 @@ class Window:
                   lambda: mac.brew_installer(self.state.site, confirmed=True), launch)
 
     def check(self):
-        def verify():
-            result = clients.check_bridge(self.state.root)
-            config = self.state.site / "preview.json"
-            status = f"已连通 {len(result)} 个工具。"
-            if config.exists():
-                from studio_mac_guard import doctor
-                manifest = mac.verify(config)
-                if doctor(self.state.site, manifest)["status"] != "PASS":
-                    raise ValueError("隔离自检未通过，暂时只可进行文字选段。")
-                status += "试剪隔离自检通过。" + ("模型已核验。" if "model_sha256" in manifest else "")
-            return status
-        self.work("正在核对本机工具、登记文件和隔离状态…", verify, self.note.set)
+        self.work("正在核对本机工具、登记文件和隔离状态…",
+                  lambda: environment(self.state.root, probe_media=True),
+                  lambda result: self.note.set(environment_message(result)))
 
     def configure(self, speech, local=False):
         site = self.state.site
@@ -670,13 +692,7 @@ def main():
         site = mac.site_path()
         workspace = mac.workspace(site)
         if args.check or args.doctor:
-            result = {"tools": clients.check_bridge(workspace), "setup": mac.inspect_setup(site),
-                      "status": "TEXT_READY", "isolation": "NOT_RUN"}
-            if args.doctor and (site / "preview.json").is_file():
-                from studio_mac_guard import doctor
-                result["isolation"] = doctor(site, mac.verify(site / "preview.json"))["status"]
-                if result["isolation"] != "PASS":
-                    raise ValueError("MAC_ISOLATION_FAILED")
+            result = environment(workspace, probe_media=args.doctor)
         elif args.demo:
             result = demo(workspace)
             print(workspace / result["task"]["outputs"]["compare_html"])

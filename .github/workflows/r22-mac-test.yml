@@ -14,7 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
-      DVS_SOURCE: 817a99a2ae204a0a3649a7195d6dee59ae2afa03
+      DVS_SOURCE: 6626599743563362253dba1573b0903189aff8e1
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'
@@ -37,7 +37,7 @@ jobs:
         id: py
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          python-version: '3.13'
+          python-version: '3.14'
           check-latest: false
       - name: Launch shell, editor, local MCP and compare two cuts
         shell: bash
@@ -49,7 +49,7 @@ jobs:
           "$DVS_MAC_PYTHON" -I -B -c "import sys,platform; print(sys.version, platform.machine())"
           ./Studio.command --check
           ./Studio.command --self-test
-      - name: Construct four native window pages
+      - name: Exercise the four pages, sample controls, cancellation and memory guard
         if: always() && steps.py.outcome == 'success'
         shell: bash
         env:
@@ -57,6 +57,66 @@ jobs:
         run: |
           cd 'Studio 测试'
           ./Studio.command --window-check
+          "$DVS_MAC_PYTHON" -I -B -X utf8 - <<'PY'
+          from pathlib import Path
+          import os,sys,time,tempfile,tkinter as tk
+          sys.path.insert(0,str(Path('tools').resolve()))
+          import studio_mac as ui, studio_mac_guard as guard
+          def widgets(parent):
+              for item in parent.winfo_children():
+                  yield item
+                  yield from widgets(item)
+          with tempfile.TemporaryDirectory() as tmp:
+              site = Path(tmp).resolve() / "sites" / "sample"
+              root = tk.Tk()
+              gui = ui.Window(root,site)
+              root.update()
+              def press(text):
+                  root.update()
+                  item, = [i for i in widgets(gui.body) if isinstance(i,tk.Label) and i.cget("text")==text]
+                  item.event_generate("<Button-1>",x=4,y=4)
+                  start = time.monotonic()
+                  while gui.busy:
+                      assert time.monotonic()-start < 90
+                      root.update()
+                      time.sleep(.02)
+                  root.update()
+              press("使用示例")
+              assert gui.state.task and gui.state.task["status"]=="PROPOSALS_READY", gui.note.get()
+              assert gui.state.sample and len(gui.state.task["options"])==2 and len(gui.result_buttons)==1
+              gui.duration.set("41")
+              assert not gui.state.task
+              press("生成 A / B 方案")
+              assert gui.state.task and gui.state.task["status"]=="PROPOSALS_READY", gui.note.get()
+              gui.show(0)
+              calls = []
+              def cancel(*a,**kw):
+                  calls.append(a[0])
+                  return False
+              gui.msg.askyesno=cancel
+              press("配置自动字幕")
+              assert len(calls)==1 and not (site/"preview.json").exists()
+              press("检查环境")
+              assert "文字选段已就绪" in gui.note.get(), gui.note.get()
+              for width,height in [(780,540),(1030,718)]:
+                  root.geometry(str(width)+"x"+str(height))
+                  root.update()
+                  for i in range(4):
+                      gui.show(i)
+                      root.update()
+                      controls=[w for w in widgets(gui.body) if isinstance(w,tk.Label) and w.cget("cursor")=="hand2"]
+                      clipped=[(w.cget("text"), w.winfo_width(), w.winfo_reqwidth()) for w in controls if w.winfo_reqwidth()-w.winfo_width()>4]
+                      assert not clipped,(width,i,clipped)
+              root.destroy()
+              print("MAC_WINDOW_INTERACTION_PASS",calls,"A_B_CANCEL_RESIZE")
+              budget = {"budget_mib":16,"samples":0,"peak_bytes":0}
+              try:
+                  guard._run([sys.executable,"-I","-c","import time; b=bytearray(50*1024**2); time.sleep(2)"],{},tmp,15,budget)
+                  raise AssertionError("oversized sample completed")
+              except ValueError as exc:
+                  assert str(exc)=="MAC_MEMORY_EXCEEDED" and budget["peak_bytes"] > 16*1024**2,(exc,budget)
+              print("MEMORY_GUARD_PASS",budget)
+          PY
       - name: Run installation, isolation, edit and timeline tests
         if: always() && steps.py.outcome == 'success'
         shell: bash
@@ -226,6 +286,11 @@ jobs:
               return code,out,err
           guard._run = diagnostic
           print(mac.install(site,plan,confirmed=True), flush=True)
+          import studio_mac
+          status = studio_mac.environment(work,probe_media=True)
+          assert status["features"]==dict(text="READY",preview="READY",speech="READY")
+          assert status["isolation"]=="PASS" and status["memory"]["samples"]>0
+          print("MAC_SPEECH_DOCTOR",status["features"],status["memory"],flush=True)
           wav=(Path(os.environ["RUNNER_TEMP"])/"fixture.wav").resolve()
           fresh=speech.transcribe(work,wav,consent=True,language="en")
           warm=speech.transcribe(work,wav,consent=True,language="en")

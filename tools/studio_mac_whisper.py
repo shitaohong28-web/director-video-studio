@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes as c
 from array import array
 import hashlib
+import math
 import os
 from pathlib import Path
 import shutil
@@ -119,7 +120,14 @@ def _library(path):
     if (sys.platform != "darwin" or os.uname().machine != "x86_64"
             or abi() != [48,304,4,28,40,44,72,104,268]):
         raise ValueError("MAC_WHISPER_FEATURE_MISSING")
-    lib = c.CDLL(str(check(path)), mode=c.RTLD_LOCAL)
+    checked = check(path)
+    try:
+        return _bind(c.CDLL(str(checked), mode=c.RTLD_LOCAL))
+    except (OSError, AttributeError) as exc:
+        raise ValueError("MAC_WHISPER_FEATURE_MISSING") from exc
+
+
+def _bind(lib):
     def declare(name, result, *args):
         func = getattr(lib, "whisper_" + name)
         func.restype = result
@@ -135,14 +143,31 @@ def _library(path):
     declare("lang_str",c.c_char_p,c.c_int)
     declare("full_n_segments",c.c_int,ptr)
     declare("full_get_segment_text",c.c_char_p,ptr,c.c_int)
+    declare("full_n_tokens",c.c_int,ptr,c.c_int)
+    declare("full_get_token_text",c.c_char_p,ptr,c.c_int,c.c_int)
+    declare("full_get_token_p",c.c_float,ptr,c.c_int,c.c_int)
     for n in ("t0","t1"):
         declare("full_get_segment_" + n,c.c_int64,ptr,c.c_int)
     declare("free",None,ptr)
     return lib
 
 
-def probe(path):
-    """Loader and ABI check inside the denied-network process. Never read a recording."""
+def _context(lib, model):
+    cp = lib.whisper_context_default_params_by_ref()
+    if not cp:
+        raise ValueError("MAC_WHISPER_FEATURE_MISSING")
+    try:
+        cp.contents.use_gpu = False
+        ctx = lib.whisper_init_from_file_with_params(os.fsencode(model), cp.contents)
+    finally:
+        lib.whisper_free_context_params(cp)
+    if not ctx:
+        raise ValueError("MAC_WHISPER_MODEL_FAILED")
+    return ctx
+
+
+def probe(path, model):
+    """Load and free the real model inside the network-denied doctor. No user audio."""
     lib = _library(path)
     params = lib.whisper_full_default_params_by_ref(0)
     if not params:
@@ -152,6 +177,27 @@ def probe(path):
             raise ValueError("MAC_WHISPER_FEATURE_MISSING")
     finally:
         lib.whisper_free_params(params)
+    lib.whisper_free(_context(lib, model))
+
+
+def _tokens(lib, ctx, segment):
+    n = lib.whisper_full_n_tokens(ctx, segment)
+    if not 0 <= n <= 65536:
+        raise ValueError("SPEECH_ENGINE_FAILED")
+    tokens = []
+    for j in range(n):
+        word = lib.whisper_full_get_token_text(ctx, segment, j)
+        if word is None:
+            raise ValueError("SPEECH_ENGINE_FAILED")
+        if not word.strip() or word.strip().startswith(b"[_"):
+            continue
+        p = lib.whisper_full_get_token_p(ctx, segment, j)
+        if not math.isfinite(p) or not 0 <= p <= 1:
+            raise ValueError("SPEECH_ENGINE_FAILED")
+        # Individual tokens can split a UTF-8 character. Only use them for
+        # confidence scoring. Caption text always comes from complete segments.
+        tokens.append({"text": word.decode("utf-8", "replace"), "p": p})
+    return tokens
 
 
 def _samples(wav):
@@ -173,16 +219,7 @@ def transcribe(path, model, wav, language):
     require_isolated()
     lib = _library(path)
     pcm = _samples(wav)
-    cp = lib.whisper_context_default_params_by_ref()
-    if not cp:
-        raise ValueError("SPEECH_ENGINE_FAILED")
-    try:
-        cp.contents.use_gpu = False
-        ctx = lib.whisper_init_from_file_with_params(os.fsencode(model),cp.contents)
-    finally:
-        lib.whisper_free_context_params(cp)
-    if not ctx:
-        raise ValueError("SPEECH_ENGINE_FAILED")
+    ctx = _context(lib, model)
     try:
         params = lib.whisper_full_default_params_by_ref(0)
         if not params:
@@ -211,7 +248,7 @@ def transcribe(path, model, wav, language):
             if text is None:
                 raise ValueError("SPEECH_ENGINE_FAILED")
             # whisper.cpp uses 10 ms ticks. The shared worker expects integer milliseconds.
-            rows.append({"text":text.decode("utf-8"), "offsets":{
+            rows.append({"text":text.decode("utf-8"), "tokens":_tokens(lib, ctx, i), "offsets":{
                 "from":10*lib.whisper_full_get_segment_t0(ctx,i),
                 "to":10*lib.whisper_full_get_segment_t1(ctx,i)}})
         return {"transcription":rows,"result":{"language":code.decode("ascii")}}

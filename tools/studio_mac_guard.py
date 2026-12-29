@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
@@ -29,6 +30,10 @@ SB = "/usr/bin/sandbox-exec"
 _ALLOWED = {"transcribe": "TRANSCRIPT_READY", "interview-draft": "DRAFT_ONLY",
             "doctor": "TOOLS_VERIFIED", "fixture": "SYNTHETIC_READY"}
 _PYTHON = Path(sys.executable).resolve()
+MEMORY_ERRORS = {
+    "MAC_MEMORY_EXCEEDED": "本次处理已超出内存预算。请缩短素材或降低原片分辨率再试。",
+    "MAC_MEMORY_UNVERIFIED": "无法读取本次任务的内存用量，已停止处理。请核对系统版本和运行环境。",
+}
 _BASIC = """(version 1)
 (deny default)
 (allow process-fork)
@@ -121,6 +126,13 @@ def _check_probe(data):
 
 def verify_receipt(receipt, component):
     proof = receipt["preflight"]
+    memory = receipt["memory"]
+    if (memory["policy"] != "GROUP_RSS_SAMPLED"
+            or any(type(memory[k]) is not int for k in ("budget_mib", "samples", "peak_bytes"))
+            or not 256 <= memory["budget_mib"] <= 4096 or memory["samples"] < 0
+            or not 0 <= memory["peak_bytes"] <= memory["budget_mib"] * 1024**2
+            or bool(memory["samples"]) != bool(memory["peak_bytes"])):
+        raise ValueError("MAC_MEMORY_UNVERIFIED")
     if (sys.platform != "darwin" or component not in _ALLOWED or receipt.get("mode") != MAC_MODE
             or receipt["status"] != "PASS" or receipt["result"]["status"] != _ALLOWED[component]
             or receipt["component"] != component or receipt["acl_cleanup"] != "NO_GRANTS"
@@ -143,13 +155,35 @@ def _probe_tools(speech):
             raise ValueError("MAC_FFMPEG_FEATURE_MISSING")
     if speech and os.environ.get("VIDEO_MAC_LIB") == "1":
         from studio_mac_whisper import probe
-        probe(Path(os.environ["VIDEO_WHISPER_CLI"]))
+        probe(Path(os.environ["VIDEO_WHISPER_CLI"]), Path(os.environ["VIDEO_WHISPER_MODEL"]))
     elif speech:
-        value = subprocess.run([os.environ["VIDEO_WHISPER_CLI"], "--help"],
-                               capture_output=True, timeout=35, check=True)
+        try:
+            value = subprocess.run([os.environ["VIDEO_WHISPER_CLI"], "--help"],
+                                   capture_output=True, timeout=35, check=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError("MAC_WHISPER_FEATURE_MISSING") from exc
         if b"-ojf" not in value.stdout + value.stderr:
             raise ValueError("MAC_WHISPER_FEATURE_MISSING")
+        _probe_cli_model()
     print(json.dumps({"status": "TOOLS_VERIFIED"}))
+
+
+def _probe_cli_model():
+    """Check the actual model and timed JSON path on one second of generated silence."""
+    import wave
+    with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="model-") as root:
+        with wave.open(str(Path(root) / "probe.wav"), "wb") as f:
+            f.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            f.writeframes(bytes(32000))
+        try:
+            subprocess.run([os.environ["VIDEO_WHISPER_CLI"], "-m", os.environ["VIDEO_WHISPER_MODEL"],
+                            "-f", "probe.wav", "-t", "2", "-ng", "-l", "en", "-ojf", "-of", "probe"],
+                           cwd=root, capture_output=True, stdin=subprocess.DEVNULL, check=True, timeout=100)
+            result = json.loads((Path(root) / "probe.json").read_bytes())
+            if not isinstance(result, dict) or not isinstance(result.get("transcription"), list):
+                raise ValueError()
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError("MAC_WHISPER_MODEL_FAILED") from exc
 
 
 def _worker():
@@ -210,16 +244,80 @@ def _serial(site):
         os.close(fd)
 
 
-def _run(cmd, env, output, timeout):
+def _group_meter():
+    """Darwin libproc, PROC_PGRP_ONLY and PROC_PIDTASKINFO. Only our new process group."""
+    import ctypes as c
+    class TaskInfo(c.Structure):
+        _fields_ = [("virtual", c.c_uint64), ("resident", c.c_uint64),
+                    ("times", c.c_uint64 * 4), ("counters", c.c_int32 * 12)]
+    try:
+        api = c.CDLL("/usr/lib/libproc.dylib")
+        api.proc_listpids.argtypes = [c.c_uint32, c.c_uint32, c.c_void_p, c.c_int]
+        api.proc_listpids.restype = c.c_int
+        api.proc_pidinfo.argtypes = [c.c_int, c.c_int, c.c_uint64, c.c_void_p, c.c_int]
+        api.proc_pidinfo.restype = c.c_int
+    except (AttributeError, OSError) as exc:
+        raise ValueError("MAC_MEMORY_UNVERIFIED") from exc
+    pids = (c.c_int * 256)()
+    def sample(group):
+        size = api.proc_listpids(2, group, pids, c.sizeof(pids))
+        if size <= 0 or size >= c.sizeof(pids) or size % c.sizeof(c.c_int):
+            return None
+        total = 0
+        for pid in pids[:size // c.sizeof(c.c_int)]:
+            if pid <= 0:
+                continue
+            info = TaskInfo()
+            try:
+                if os.getpgid(pid) != group:
+                    continue
+                if api.proc_pidinfo(pid, 4, 0, c.byref(info), c.sizeof(info)) != c.sizeof(info):
+                    if os.getpgid(pid) == group:
+                        return None
+                    continue
+            except ProcessLookupError:
+                continue
+            total += info.resident
+        return total or None
+    return sample
+
+
+def _run(cmd, env, output, timeout, memory):
+    # This is a sampled budget, separate from the kernel's per-file limit.
+    sample = _group_meter()
     p = subprocess.Popen(cmd, cwd=output, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, start_new_session=True, env=env)
     try:
-        out, err = p.communicate(timeout=timeout)
+        deadline = time.monotonic() + timeout
+        failures = 0
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            try:
+                out, err = p.communicate(timeout=min(0.25, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                if p.poll() is not None:
+                    continue
+                rss = sample(p.pid)
+                if rss is None:
+                    failures += 1
+                    if failures >= 3:
+                        raise ValueError("MAC_MEMORY_UNVERIFIED")
+                    continue
+                failures = 0
+                memory["samples"] += 1
+                memory["peak_bytes"] = max(memory["peak_bytes"], rss)
+                if rss > memory["budget_mib"] * 1024**2:
+                    raise ValueError("MAC_MEMORY_EXCEEDED")
     finally:
         # No persistent grants exist. Reap any children after success, error or timeout.
         with contextlib.suppress(ProcessLookupError):
             os.killpg(p.pid, signal.SIGKILL)
         p.wait()
+        p.stdout.close()
+        p.stderr.close()
     return p.returncode, out, err
 
 
@@ -245,7 +343,7 @@ def _prepare_history(site):
     return target
 
 
-def run(site, manifest, output, component, args=(), source=None, timeout=180):
+def run(site, manifest, output, component, args=(), source=None, timeout=180, memory_mib=2048):
     from studio_mac_runtime import _darwin
     _darwin()
     if component not in _ALLOWED or not Path(SB).is_file():
@@ -290,7 +388,11 @@ def run(site, manifest, output, component, args=(), source=None, timeout=180):
                    VIDEO_ASR_TIMEOUT=str(min(1740, timeout)), VIDEO_WHISPER_THREADS="2")
     history = site / "works_index.json" if component == "interview-draft" else None
     sb = profile(output, paths.values(), source=source, model=model, history=history, library=library)
+    if type(memory_mib) is not int or not 256 <= memory_mib <= 4096:
+        raise ValueError("MAC_MEMORY_BUDGET")
+    memory = {"policy": "GROUP_RSS_SAMPLED", "budget_mib": memory_mib, "samples": 0, "peak_bytes": 0}
     receipt = {"mode": MAC_MODE, "component": component, "status": "FAIL", "acl_cleanup": "NO_GRANTS",
+               "memory": memory,
                "profile_sha256": hashlib.sha256(json.dumps(sb).encode()).hexdigest()}
     with _serial(site), tempfile.NamedTemporaryFile(dir=site, prefix="deny-") as canary:
         if history is not None:
@@ -298,9 +400,13 @@ def run(site, manifest, output, component, args=(), source=None, timeout=180):
         env["DIRECTOR_DENY_PROBE"] = canary.name
         cmd = [*sb, str(_PYTHON), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()), component, *args]
         try:
-            code, raw, err = _run(cmd, env, output, timeout)
+            code, raw, err = _run(cmd, env, output, timeout, memory)
         except subprocess.TimeoutExpired:
             return {**receipt, "process_cleanup": "EXITED", "worker_error": "MAC_WORKER_TIMEOUT"}
+        except ValueError as exc:
+            if str(exc) not in MEMORY_ERRORS:
+                raise
+            return {**receipt, "process_cleanup": "EXITED", "worker_error": str(exc)}
         receipt.update(process_cleanup="EXITED", exit_code=code)
     if code or len(raw) > 2 * 1024 * 1024:
         # Do not forward raw stderr, which may contain personal filenames.
@@ -350,7 +456,7 @@ def launch(a, on_attempt):
                 or validate_draft_target(output, source) != source):
             raise ValueError("MAC_DRAFT_INVALID")
     on_attempt()
-    receipt = run(site, manifest, output, a.component, a.args, source, a.timeout)
+    receipt = run(site, manifest, output, a.component, a.args, source, a.timeout, a.memory_mib)
     if receipt["status"] == "PASS" and verify(config, speech=speech) != manifest:
         raise ValueError("MAC_RUNTIME_CHANGED")
     print(json.dumps(receipt))

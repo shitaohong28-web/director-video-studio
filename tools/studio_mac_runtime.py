@@ -239,10 +239,12 @@ def _model_digest(site):
     return lock["sha256"]
 
 
-def _get_model(site, *, source=None):
+def _get_model(site, *, source=None, allow_download=False):
     path = model_path(site)
     if os.path.lexists(path):
         return _model_digest(site)
+    if source is None and allow_download is not True:
+        raise ValueError("本机模型缺失。请提供离线模型文件，或重新确认下载。")
     lock = packages()["model"]
     if shutil.disk_usage(site).free < lock["size"] + 64 * 1024**2:
         raise ValueError("可用空间不足，无法保存语音模型。")
@@ -427,19 +429,28 @@ def install(site, plan, *, confirmed=False, model=None, offline=False):
             raise ValueError("请提供离线模型文件。")
         if plan.get("whisper_library"):
             import studio_mac_whisper
-            studio_mac_whisper.install(site, offline=offline)
-        _get_model(site, source=model)
+            studio_mac_whisper.install(site, offline=offline or not plan.get("library_bytes"))
+        _get_model(site, source=model, allow_download=not offline and bool(plan.get("model_bytes")))
     manifest = _manifest(site, plan["speech"], plan.get("video_provider"), library=plan.get("whisper_library", False))
-    from studio_mac_guard import doctor
+    verify_isolation(site, manifest)
+    _register(site, manifest)
+    verify(site / "preview.json", speech=plan["speech"])
+    return {"status": "MEDIA_READY", "speech": plan["speech"], "isolation": "PASS"}
+
+
+def verify_isolation(site, manifest):
+    from studio_mac_guard import doctor, MEMORY_ERRORS
     proof = doctor(site, manifest)
     if proof.get("status") != "PASS":
+        if proof.get("worker_error") in MEMORY_ERRORS:
+            raise ValueError(MEMORY_ERRORS[proof["worker_error"]])
         if proof.get("worker_error") == "MAC_RUNTIME_START":
             raise ValueError("系统未能启动隔离的 Python。请核对 Python 官网安装与当前 macOS 版本，保留系统安全设置。")
         if proof.get("worker_error") == "MAC_FFMPEG_FEATURE_MISSING":
             raise ValueError("当前 FFmpeg 缺少字幕滤镜或 H.264 编码器，请检查完整工具包。")
         if proof.get("worker_error") == "MAC_WHISPER_FEATURE_MISSING":
             raise ValueError("当前语音组件未通过加载或带时间转录检查。请检查 whisper.cpp，或先导入 SRT。")
-        raise ValueError("本机媒体隔离检测未通过，仍可使用文字选段。")
-    _register(site, manifest)
-    verify(site / "preview.json", speech=plan["speech"])
-    return {"status": "MEDIA_READY", "speech": plan["speech"], "isolation": proof["status"]}
+        if proof.get("worker_error") == "MAC_WHISPER_MODEL_FAILED":
+            raise ValueError("无法在隔离环境中加载本机模型。请检查可用内存和模型文件，或先导入 SRT。")
+        raise ValueError("本机媒体隔离自检未通过，仍可使用文字选段。")
+    return proof

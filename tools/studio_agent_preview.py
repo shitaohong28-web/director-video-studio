@@ -545,6 +545,11 @@ def _produce(root, doc, run_id):
     if code and receipt.get("status") == "PREFLIGHT_BLOCKED" and receipt["acl_cleanup"] == "NO_GRANTS":
         raise Refused("PREFLIGHT_BLOCKED", "隔离启动前已停止，未新增访问权限。请检查安装、可用空间与媒体路径。许可已使用。")
     if code and receipt.get("acl_cleanup") == isolation_fields()[1]:
+        if sys.platform == "darwin":
+            from studio_mac_guard import MEMORY_ERRORS
+            cause = str(receipt.get("worker_error", ""))
+            if cause in MEMORY_ERRORS:
+                raise Refused(cause, MEMORY_ERRORS[cause] + "本次许可已使用。")
         advice = _failure_advice(out, doc["identity"]["media"])
         if advice:
             raise Refused("PREVIEW_TECHNICAL_STOP", advice + "本次许可已使用。")

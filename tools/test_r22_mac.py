@@ -14,7 +14,7 @@ import tempfile
 import unittest
 import wave
 import zipfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import xml.etree.ElementTree as ET
 
 TOOLS = Path(__file__).resolve().parent
@@ -34,6 +34,7 @@ def proof(component="interview-draft"):
                read_denied=True, write_denied=True)
     return dict(status="PASS", mode=mac.MAC_MODE, component=component,
                 result={"status": guard._ALLOWED[component]}, acl_cleanup="NO_GRANTS",
+                memory=dict(policy="GROUP_RSS_SAMPLED", budget_mib=2048, samples=6, peak_bytes=100000000),
                 process_cleanup="EXITED", profile_sha256="f"*64, exit_code=0,
                 preflight={"parent": row, "child": dict(row, pid=15)})
 
@@ -95,6 +96,39 @@ class MacCase(unittest.TestCase):
             self.assertFalse(self.config.exists())
             invoke.assert_not_called()
 
+    def test_check_distinguishes_install_plans_from_verified_readiness(self):
+        self.config.write_text("{}", encoding="utf-8")
+        with patch.object(ui.clients, "check_bridge", return_value=["studio_plan"]), \
+                patch.object(guard, "doctor") as probe, patch.object(mac, "verify") as verify:
+            result = ui.environment(self.workspace)
+            self.assertEqual(result["features"], {"text":"READY","preview":"NOT_CHECKED","speech":"NOT_CHECKED"})
+            self.assertFalse(result["install_options"]["preview"]["speech"])
+            self.assertTrue(result["install_options"]["speech"]["speech"])
+            probe.assert_not_called()
+            verify.assert_not_called()
+
+    def test_doctor_reports_which_features_are_really_configured(self):
+        with patch.object(ui.clients, "check_bridge", return_value=["studio_plan"]), \
+                patch.object(guard, "doctor", return_value={"status":"PASS"}) as probe, \
+                patch.object(mac, "verify", return_value={}) as verify:
+            first = ui.environment(self.workspace, probe_media=True)
+            self.assertEqual((first["status"], first["isolation"]), ("TEXT_READY", "NOT_RUN"))
+            self.assertIn("请配置试剪", ui.environment_message(first))
+            probe.assert_not_called()
+            self.config.write_text("{}", encoding="utf-8")
+            plain = ui.environment(self.workspace, probe_media=True)
+            self.assertEqual(plain["features"]["preview"], "READY")
+            self.assertEqual(plain["features"]["speech"], "NOT_CONFIGURED")
+            self.assertIn("自动字幕尚未配置", ui.environment_message(plain))
+            verify.return_value = {"model_sha256": "7"*64}
+            full = ui.environment(self.workspace, probe_media=True)
+            self.assertEqual((full["status"], full["isolation"]), ("MEDIA_READY", "PASS"))
+            self.assertEqual(full["features"]["speech"], "READY")
+            self.assertIn("自动字幕已就绪", ui.environment_message(full))
+            probe.return_value = {"status":"FAIL"}
+            with self.assertRaisesRegex(ValueError, "未通过"):
+                ui.environment(self.workspace, probe_media=True)
+
     def test_mac_locality_uses_volume_flags_including_external_disks(self):
         with patch.object(mac, "_mount_flags", return_value=0x1001):
             mac.require_local_volume(self.site / "new")
@@ -144,6 +178,78 @@ class MacCase(unittest.TestCase):
                 native.install(self.site, offline=False)
             self.assertEqual(lib.read_bytes(), b"changed")
             run.assert_not_called()
+
+    def test_disappearing_model_cannot_expand_confirmation_into_a_download(self):
+        cache = mac.model_path(self.site)
+        cache.parent.mkdir()
+        plan = dict(self.setup_plan(), speech=True, whisper_library=True, library_bytes=0)
+        for offline in (True, False):
+            cache.write_bytes(b"cached")
+            def vanish(site, *, offline):
+                self.assertTrue(offline)
+                cache.unlink()
+            with patch.object(mac, "_darwin"), patch.object(mac, "inspect_setup", return_value=plan), \
+                    patch.object(native, "install", side_effect=vanish), patch.object(mac.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "模型缺失"):
+                    mac.install(self.site, plan, offline=offline, confirmed=True)
+                run.assert_not_called()
+                self.assertFalse(self.config.exists())
+
+    def test_intel_doctor_loads_model_with_cpu_and_releases_on_failure(self):
+        lib = MagicMock()
+        lib.whisper_full_default_params_by_ref.return_value.contents = SimpleNamespace(strategy=0,n_threads=2)
+        lib.whisper_context_default_params_by_ref.return_value.contents = SimpleNamespace(use_gpu=True)
+        lib.whisper_init_from_file_with_params.side_effect = [None, 7]
+        with patch.object(native, "_library", return_value=lib):
+            with self.assertRaisesRegex(ValueError, "MAC_WHISPER_MODEL_FAILED"):
+                native.probe(self.tmp / "test-lib", self.tmp / "模型.bin")
+            lib.whisper_free.assert_not_called()
+            native.probe(self.tmp / "test-lib", self.tmp / "模型.bin")
+        self.assertFalse(lib.whisper_init_from_file_with_params.call_args.args[1].use_gpu)
+        self.assertEqual(lib.whisper_free_context_params.call_count, 2)
+        self.assertEqual(lib.whisper_free_params.call_count, 2)
+        lib.whisper_free.assert_called_once_with(7)
+
+    def test_model_load_failure_cannot_register_media_ready(self):
+        self.binaries()
+        plan = dict(self.setup_plan(), speech=True)
+        with patch.object(mac, "_darwin"), patch.object(mac, "inspect_setup", return_value=plan), \
+                patch.object(mac, "_get_model"), patch.object(mac, "_model_digest", return_value="a"*64), \
+                patch.object(guard, "doctor", return_value={"status":"FAIL","worker_error":"MAC_WHISPER_MODEL_FAILED"}):
+            with self.assertRaisesRegex(ValueError,"加载本机模型"):
+                mac.install(self.site, plan, confirmed=True)
+            self.assertFalse(self.config.exists())
+
+    def test_cli_doctor_requires_model_output_even_on_zero_exit(self):
+        def recognize(*args, **kw):
+            out = Path(kw["cwd"])
+            with wave.open(str(out / "probe.wav"),"rb") as f:
+                self.assertEqual(f.readframes(f.getnframes()), bytes(32000))
+            (out / "probe.json").write_text('{"transcription":[]}')
+        with patch.dict(os.environ, {"VIDEO_WHISPER_CLI":"test", "VIDEO_WHISPER_MODEL":"model",
+                                     "TMPDIR":str(self.tmp)}), patch.object(guard.subprocess,"run") as run:
+            with self.assertRaisesRegex(ValueError, "MAC_WHISPER_MODEL_FAILED"):
+                guard._probe_cli_model()
+            run.side_effect = recognize
+            guard._probe_cli_model()
+            self.assertFalse(list(self.tmp.glob("model-*")))
+
+    def test_intel_keeps_low_confidence_without_changing_multibyte_text(self):
+        import studio_speech_worker as worker
+        lib = MagicMock()
+        lib.whisper_full_n_tokens.return_value = 4
+        lib.whisper_full_get_token_text.side_effect = [b"[_BEG_]", b"\xe6", b"\xb2\xb3", b" "]
+        lib.whisper_full_get_token_p.side_effect = [.96, .09]
+        tokens = native._tokens(lib, 9, 0)
+        self.assertEqual([x["p"] for x in tokens], [.96, .09])
+        data = {"transcription":[dict(text="How does it", offsets={"from":0,"to":1000}),
+                                 dict(text="work?", offsets={"from":1000,"to":1830}, tokens=tokens)]}
+        raw, info = worker.timed_text(data,[900]*50,5000)
+        self.assertEqual(raw,b"1\n00:00:00,000 --> 00:00:01,830\nHow does it work?\n")
+        self.assertEqual(info["check_points"][0]["checks"], ["LOW_TOKEN_PROBABILITY"])
+        data["transcription"] = [dict(text="河。", offsets={"from":0, "to":1200}, tokens=tokens)]
+        raw, info = worker.timed_text(data,[900]*50,5000)
+        self.assertTrue(raw.decode().endswith("河。\n"))
 
     def test_intel_library_checks_the_archive_member_and_extracted_bytes(self):
         data = b"inert test fixture"
@@ -495,6 +601,38 @@ class MacCase(unittest.TestCase):
 
 
 class Isolation(unittest.TestCase):
+    def test_memory_receipt_rejects_missing_or_over_budget_samples(self):
+        for k,v in (("samples",0), ("peak_bytes",False), ("peak_bytes",2**32),
+                    ("budget_mib",0), ("policy","FILES_ONLY")):
+            r = proof()
+            r["memory"][k]=v
+            with patch.object(sys, "platform","darwin"), self.assertRaisesRegex(ValueError, "MAC_MEMORY"):
+                guard.verify_receipt(r, "interview-draft")
+
+    def test_group_watchdog_reaps_on_excess_or_repeated_missing_readings(self):
+        for observed, code in ((512*1024**2, "MAC_MEMORY_EXCEEDED"), (None, "MAC_MEMORY_UNVERIFIED")):
+            with patch.object(guard,"_group_meter",return_value=lambda group: observed), \
+                    patch.object(guard.subprocess,"Popen") as spawn, \
+                    patch.object(guard.signal,"SIGKILL",9,create=True), \
+                    patch.object(guard.os,"killpg",create=True) as kill:
+                child = spawn.return_value
+                child.pid = 71
+                child.poll.return_value = None
+                child.communicate.side_effect = guard.subprocess.TimeoutExpired("unit", 0.25)
+                memory = dict(samples=0, peak_bytes=0, budget_mib=256)
+                with self.assertRaisesRegex(ValueError,code):
+                    guard._run(["unit"], {}, Path.cwd(), 60, memory)
+                self.assertEqual(child.communicate.call_count, 1 if observed else 3)
+                self.assertEqual(memory["peak_bytes"], observed or 0)
+                kill.assert_called_once()
+                child.wait.assert_called_once()
+
+    def test_speech_reports_a_real_budget_failure_instead_of_bad_audio(self):
+        receipt = dict(status="FAIL", acl_cleanup="NO_GRANTS", worker_error="MAC_MEMORY_EXCEEDED")
+        with patch.object(sys, "platform", "darwin"), self.assertRaises(agent.Refused) as exc:
+            speech._review_receipt(receipt)
+        self.assertIn("内存预算", exc.exception.result["message"])
+
     def test_fixture_matches_director_minimum(self):
         code = Path(guard.__file__).read_text("utf-8")
         self.assertIn("testsrc2=size=1280x720:rate=25:duration=48", code)
