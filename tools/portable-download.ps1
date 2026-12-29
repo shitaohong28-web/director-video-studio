@@ -6,21 +6,23 @@ function Assert-StudioPlainPath([string]$Path) {
     if ($root -notmatch '^[A-Za-z]:[\\/]' -or [IO.DriveInfo]::new($root).DriveType -eq 'Network') {
         throw 'LOCAL_VOLUME_REQUIRED: choose a local drive.'
     }
-    while ($pathName) {
+    # Walk top down: do not inspect a child through an existing junction.
+    $cursor = $root
+    foreach ($piece in $pathName.Substring($root.Length).Split('\')) {
+        if (!$piece) {continue}
+        $cursor = [IO.Path]::Combine($cursor,$piece)
         try {
-            $attr = [IO.File]::GetAttributes($pathName)
-            if ($attr -band [IO.FileAttributes]::ReparsePoint) { throw "Linked path refused: $pathName" }
-        } catch [System.IO.FileNotFoundException] {
-        } catch [System.IO.DirectoryNotFoundException] {}
-        $parent = [IO.Path]::GetDirectoryName($pathName)
-        if ($parent -eq $pathName) { break }
-        $pathName = $parent
+            $attr = [IO.File]::GetAttributes($cursor)
+            if ($attr -band [IO.FileAttributes]::ReparsePoint) { throw "UNSAFE_PATH: linked path refused: $cursor" }
+        } catch [System.IO.FileNotFoundException] {break}
+          catch [System.IO.DirectoryNotFoundException] {break}
     }
 }
 
-function Test-StudioDigest([string]$Path, [string]$Hash) {
+function Test-StudioDigest([string]$Path, [string]$Hash, [ref]$Observed) {
     Assert-StudioPlainPath $Path
     if (-not [IO.File]::Exists($Path)) { return $false }
+    if ((Get-Item -LiteralPath $Path -Force).LinkType) {throw "UNSAFE_PATH: linked file refused: $Path"}
     # An Agent terminal can pass a PowerShell 7 module path to Windows PowerShell.
     # Use the platform SHA-256 implementation directly and never skip validation.
     $hasher = [Security.Cryptography.SHA256]::Create()
@@ -28,20 +30,23 @@ function Test-StudioDigest([string]$Path, [string]$Hash) {
         $stream = [IO.File]::OpenRead($Path)
         try {
             $actual = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '')
+            if ($Observed) {$Observed.Value=$actual}
             return [string]::Equals($actual, $Hash, [StringComparison]::OrdinalIgnoreCase)
         } finally { $stream.Dispose() }
     } finally { $hasher.Dispose() }
 }
 
-function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork) {
+function Assert-StudioPackageLock($Package) {
     $model = $Package.name -ceq 'ggml-small.bin'
-    $cli = $Package.name -ceq 'whisper-bin-x64.zip'
     if ((!$model -and $Package.name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]+\.zip$') -or
         $Package.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or
         [long]$Package.size -lt 1 -or [long]$Package.size -gt 536870912) { throw 'Invalid package lock.' }
-    $allowed = @('www.python.org','www.gyan.dev','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
-    if ($cli) { $allowed = @('github.com','api.github.com','release-assets.githubusercontent.com','objects.githubusercontent.com') }
-    if ($model) { $allowed = @('huggingface.co','cdn-lfs.huggingface.co','cdn-lfs.hf.co','cas-bridge.xethub.hf.co','us.aws.cdn.hf.co','us-east-1.aws.cdn.hf.co') }
+}
+
+function Get-StudioCacheState($Package, [string]$Directory, [bool]$AllowNetwork) {
+    Assert-StudioPackageLock $Package
+    Assert-StudioPlainPath $Directory
+    if ([IO.File]::Exists($Directory)) {throw "DIRECTORY_CHANGED: expected a cache folder at $Directory"}
     $dest = [IO.Path]::Combine($Directory, $Package.name)
     $part = "$dest.part"
     Assert-StudioPlainPath $dest
@@ -49,12 +54,64 @@ function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork
     if ([IO.File]::Exists($part) -and (Get-Item -LiteralPath $part -Force).LinkType) {
         throw 'LINKED_PARTIAL: choose a new private archive directory.'
     }
-    if (Test-StudioDigest $dest $Package.sha256) {
-        if (([IO.FileInfo]::new($dest)).Length -ne [long]$Package.size) { throw "SIZE_MISMATCH: $dest" }
+    $result = @{state='MISSING';issue='';download_bytes=[long]$Package.size;partial_bytes=0L}
+    if ([IO.File]::Exists($dest) -or [IO.Directory]::Exists($dest)) {
+        if (!(Test-StudioDigest $dest $Package.sha256)) { $result.issue='HASH_MISMATCH' }
+        elseif (([IO.FileInfo]::new($dest)).Length -ne [long]$Package.size) { $result.issue='SIZE_MISMATCH' }
+        if ($result.issue) { $result.state='CORRUPT' }
+        else { $result.state='CACHED'; $result.download_bytes=0L }
+    } elseif (!$AllowNetwork) {
+        $result.issue='OFFLINE_PACKAGE_MISSING'
+    } elseif ([IO.File]::Exists($part)) {
+        $length=([IO.FileInfo]::new($part)).Length
+        $actual=$null
+        if ($length -gt $Package.size) { $result.issue='BAD_PARTIAL'; $result.state='CORRUPT' }
+        elseif ($length -eq $Package.size -and !(Test-StudioDigest $part $Package.sha256 ([ref]$actual))) {
+            $result.issue='PARTIAL_HASH_MISMATCH'; $result.state='CORRUPT'
+            $result.partial_sha256=$actual
+            $result.partial_bytes=$length
+        } else {
+            $result.state=if ($length -eq $Package.size) {'CACHED_PARTIAL'} else {'PARTIAL'}
+            $result.partial_bytes=$length
+            $result.download_bytes-=$length
+        }
+    } elseif ([IO.Directory]::Exists($part)) { $result.issue='BAD_PARTIAL'; $result.state='CORRUPT' }
+    if ($AllowNetwork -and !$result.issue -and $result.download_bytes -and !@($Package.urls | Where-Object {$_}).Count) {
+        throw 'No package sources.'
+    }
+    return $result
+}
+
+function Move-StudioRejectedPartial($Package, [string]$Directory, [string]$ExpectedHash) {
+    Assert-StudioPackageLock $Package
+    $part = [IO.Path]::Combine($Directory, $Package.name + '.part')
+    $current=Get-StudioCacheState $Package $Directory $true
+    if ($current.issue -ne 'PARTIAL_HASH_MISMATCH' -or !$ExpectedHash -or $current.partial_sha256 -cne $ExpectedHash) {
+        throw 'SETUP_PLAN_CHANGED: partial changed after confirmation.'
+    }
+    $rejected = "$part.rejected-" + [guid]::NewGuid().ToString('N')
+    Assert-StudioPlainPath $part
+    [IO.File]::Move($part,$rejected)
+    return $rejected
+}
+
+function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork, [long]$MaxDownloadBytes) {
+    $cached = Get-StudioCacheState $Package $Directory $AllowNetwork
+    $dest = [IO.Path]::Combine($Directory, $Package.name)
+    $part = "$dest.part"
+    if ($cached.state -eq 'CACHED') {return $dest}
+    if ($cached.issue) { throw "$($cached.issue): $dest. Kept the original. Check the file or use another cache." }
+    if (!$AllowNetwork) { throw "OFFLINE_PACKAGE_MISSING: $dest" }
+    if ($cached.download_bytes -gt $MaxDownloadBytes) {throw 'SETUP_PLAN_CHANGED: cache changed after confirmation.'}
+    if ($cached.state -eq 'CACHED_PARTIAL') {
+        [IO.File]::Move($part,$dest)
         return $dest
     }
-    if ([IO.File]::Exists($dest)) { throw "HASH_MISMATCH: $dest. Kept the original. Check the file or use another cache." }
-    if (-not $AllowNetwork) { throw "OFFLINE_PACKAGE_MISSING: $dest" }
+    $model = $Package.name -ceq 'ggml-small.bin'
+    $cli = $Package.name -ceq 'whisper-bin-x64.zip'
+    $allowed = @('www.python.org','www.gyan.dev','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
+    if ($cli) { $allowed = @('github.com','api.github.com','release-assets.githubusercontent.com','objects.githubusercontent.com') }
+    if ($model) { $allowed = @('huggingface.co','cdn-lfs.huggingface.co','cdn-lfs.hf.co','cas-bridge.xethub.hf.co','us.aws.cdn.hf.co','us-east-1.aws.cdn.hf.co') }
     $urls = @($Package.urls | Where-Object { $_ })
     if (-not $urls.Count) { throw 'No package sources.' }
     [void][IO.Directory]::CreateDirectory($Directory)
@@ -75,6 +132,7 @@ function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork
         $file = [IO.File]::Open($part, 'OpenOrCreate', 'ReadWrite', 'None')
         try {
             if ($file.Length -gt $size) { throw "BAD_PARTIAL: $part" }
+            if ($size - $file.Length -gt $MaxDownloadBytes) {throw 'SETUP_PLAN_CHANGED: resume position changed.'}
             $file.Position = $file.Length
             $source = 0
             while ($file.Length -lt $size) {
@@ -143,10 +201,7 @@ function Receive-StudioPackage($Package, [string]$Directory, [bool]$AllowNetwork
         [Net.ServicePointManager]::SecurityProtocol = $oldTls
     }
     if (-not (Test-StudioDigest $part $Package.sha256)) {
-        # Quarantine just our own temporary archive. A later retry can start clean.
-        $rejected = "$part.rejected-" + [guid]::NewGuid().ToString('N')
-        [IO.File]::Move($part,$rejected)
-        throw "HASH_MISMATCH: $($Package.name). Kept untrusted bytes at $rejected."
+        throw "PARTIAL_HASH_MISMATCH: $($Package.name). Kept $part. Run setup again to review recovery."
     }
     [IO.File]::Move($part,$dest)
     return $dest

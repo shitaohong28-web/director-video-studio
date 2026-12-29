@@ -207,7 +207,7 @@ class PortableSetup(unittest.TestCase):
         del spec['files']['extra.txt']
         self.lock['python'] = spec
         self.write_lock()
-        self.blocked('PYTHON_FILES_CHANGED', '-Cache', self.cache)
+        self.blocked('PYTHON_FILES_CHANGED', '-Mode', 'Text', '-Cache', self.cache)
         self.assertFalse(any(self.base.glob('python-*')))
 
     def test_cache_must_match_declared_size_as_well_as_hash(self):
@@ -234,7 +234,15 @@ class PortableSetup(unittest.TestCase):
         part = cache / 'example.zip.part'
         raw = b'!' * spec['size']
         part.write_bytes(raw)
-        self.blocked('HASH_MISMATCH', '-Download')
+        self.blocked('HASH_MISMATCH', '-Mode', 'Text', '-Download')
+        self.assertEqual(part.read_bytes(), raw)
+        self.assertFalse((self.base / 'setup.lock').exists())
+        plan = json.loads(self.invoke('-File', self.setup, '-Mode', 'Text', '-Download', '-DryRun'))
+        self.assertTrue(plan['can_quarantine'])
+        recovered = json.loads(self.invoke('-File', self.setup, '-Mode', 'Text', '-Download',
+                                           '-QuarantinePartial', '-ExpectedPlan', plan['plan_id']))
+        self.assertEqual(recovered['status'], 'PARTIAL_QUARANTINED')
+        self.assertFalse(recovered['network_used'])
         rejected, = cache.iterdir()
         self.assertTrue(rejected.name.startswith(part.name + '.rejected-'))
         self.assertEqual(rejected.read_bytes(), raw)
@@ -245,17 +253,23 @@ class PortableSetup(unittest.TestCase):
         spec['files']['example.txt'] = digest(b'expected')
         self.lock['python'] = spec
         self.write_lock()
-        self.blocked('PYTHON_HASH_MISMATCH', '-Cache', self.cache)
+        self.blocked('PYTHON_HASH_MISMATCH', '-Mode', 'Text', '-Cache', self.cache)
         self.assertFalse(any(self.base.glob('python-*')))
 
     def test_staged_runtime_is_checked_again_on_retry(self):
-        # The archive contains only inert text. Stop setup at the missing second package.
+        # A missing second package must leave no partial installation or setup lock.
         self.lock['python'] = make_archive(self.cache, 'example.zip', {'example.txt': b'first'})
         self.write_lock()
         self.blocked('OFFLINE_PACKAGE_MISSING', '-Cache', self.cache)
-        runtime, = self.base.glob('python-*')
+        self.assertFalse(self.base.exists())
+        # Simulate a prior text installation. A retry must revalidate its bytes.
+        runtime = self.base / 'python-3.14.11'
+        runtime.mkdir(parents=True)
         marker = runtime / 'example.txt'
+        marker.write_bytes(b'first')
+        self.blocked('OFFLINE_PACKAGE_MISSING', '-Cache', self.cache)
         self.assertEqual(marker.read_bytes(), b'first')
+        self.assertFalse((self.base / 'setup.lock').exists())
         marker.write_bytes(b'changed')
         self.blocked('PYTHON_HASH_MISMATCH', '-Cache', self.cache)
         self.assertEqual(marker.read_bytes(), b'changed')

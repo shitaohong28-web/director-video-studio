@@ -9,7 +9,8 @@ from media import read,write,sha,tc
 def validate_initial_fields(value):
     """Reject misplaced later-phase instructions and private catalog references."""
     import re
-    forbidden = {'materialpreviewobservations','registeredtranscript','sourcecontext','localsourceanchors','sourcemapping','sourcecapturecontext','asrrows','recommendedmethod','recommendedmethods','directorrecommendation','directorverdict',
+    forbidden = {'cutmeasurements','sourcejoinsample','sourcerangessec','sourceout','nextsourcein',
+                 'materialpreviewobservations','registeredtranscript','sourcecontext','localsourceanchors','sourcemapping','sourcecapturecontext','asrrows','recommendedmethod','recommendedmethods','directorrecommendation','directorverdict',
                  'directorjudgment','directornotes','directoropinion','recommendedverdict','suggestedverdict',
                  'handoffverdict','guidingnotes','reviewerhint','expectedverdict',
                  'selfevaluation','priorverdict','directoranswer','knowledgeanswer',
@@ -465,6 +466,14 @@ def export(package,out,perception=None,audio=None,phase='independent'):
         rows=[r for r in cues if r['start']<b and r['end']>a]
         focus.append({'start':a,'end':b,'subtitle_excerpt':[{'cue':r['id'],'start':r['start'],'end':r['end'],'en':r.get('en',r.get('text',''))[:180],'zh':r.get('zh','')[:120]} for r in rows]})
     data={'policy':'LOCAL_MEDIA_ONLY','media_sha256':p['identity']['media_sha256'],'duration':p['duration'],'phase':phase,'chapters':chapters,'focus_text':focus,'limitations':['text anchors cannot prove complete narrative comprehension','full PCM measurements and ASR do not mean human listening','never open/upload raw frames, audio, video or embeddings in a cloud context'],'raw_media_disclosure':False,'provenance':{'subtitle_sha256':subtitle_hash,'package_sha256':package_hash}}
+    material_cuts = 'material_cut_audit_sha256' in p['identity']
+    if material_cuts:
+        if (phase not in ('independent', 'source_check') or not p['identity'].get('material_report_sha256')
+                or p.get('director_job') or p.get('codex_text_only') is not True
+                or p['capabilities'].get('continuous_audiovisual_perception') is not False
+                or not p.get('local_perception') or str(perception or p['local_perception']) != p['local_perception']):
+            raise ValueError('material review requires its own registered local measurements')
+        perception = p['local_perception']
     if p['identity'].get('material_report_sha256'):
         audit,audit_hash=_snapshot(base/'preview-audit.json')
         for name,observed in (('preview-audit.json',audit_hash),('subtitles.json',subtitle_hash)):
@@ -475,9 +484,22 @@ def export(package,out,perception=None,audio=None,phase='independent'):
                 or audit['draft_sha256']!=p['identity']['plan_sha256']
                 or audit['preview_report_sha256']!=p['identity']['material_report_sha256']):
             raise ValueError('inconsistent preview evidence')
+        if material_cuts != ('cut_measurements' in audit):
+            raise ValueError('material cut evidence version mismatch')
+        if material_cuts:
+            from media import digest
+            from studio_preview_evidence import caption_summary
+            if (digest({k:v for k,v in audit.items() if k != 'caption_summary'})
+                    != p['identity']['material_cut_audit_sha256']
+                    or audit['caption_summary'] != caption_summary(cues, audit['program_boundaries'])):
+                raise ValueError('inconsistent material cut observations or caption timing')
         data['caption_timing_summary']=audit['caption_summary']
         if phase=='source_check':
-            data['material_preview_observations']={k:v for k,v in audit.items() if k!='caption_summary'}
+            allowed = ('kind','candidate_sha256','draft_sha256','source_sha256','transcript_sha256',
+                       'preview_report_sha256','source_rows','timed_words_in_input','source_context',
+                       'run_count','source_join_sample','source_join_scope','program_boundaries',
+                       'measured_frames','audio_event_status','pcm_windows','scope')
+            data['material_preview_observations']={k:audit[k] for k in allowed if k in audit}
     if complete_text:
         included=[a['cue'] for chapter in chapters for a in chapter['text_anchors']]
         if [c['id'] for c in cues]!=included or len(set(included))!=len(cues):
@@ -522,13 +544,26 @@ def export(package,out,perception=None,audio=None,phase='independent'):
         data['review_scope']={k:scope[k] for k in ['mode','dirty_ranges','analysis_ranges','unchanged_ranges','affected_story_relations','global_checks','inherited_perception_meaning']}
         data['local_audio_metrics']=read(base/'audio_metrics.json')
     if perception:
-        folder=Path(perception); receipt=read(folder/'perception.json')
+        folder=Path(perception)
+        receipt, receipt_hash = _snapshot(folder/'perception.json')
         if receipt['media_sha256']!=p['identity']['media_sha256']: raise ValueError('perception/media mismatch')
-        for f in ['visual_candidates.json','audio_candidates.json','chapter_coverage.json']:
-            path=folder/f
-            if receipt['artifact_hashes'].get(str(path.resolve()))!=sha(path): raise ValueError('unsealed local evidence')
-        v=read(folder/'visual_candidates.json'); a=read(folder/'audio_candidates.json')
-        data['local_perception']={'coverage':read(folder/'chapter_coverage.json'),'black':v['black'],'freeze':v['freeze'],'flash':v['flash'],'gradual_transition_candidates':v['gradual_transition_candidates'],'spectral_boundaries':a['spectral_boundaries'],'caption_alignment_candidates':a['caption_alignment_candidates'],'total_face_layout_samples':len(v['face_layout_samples']),'vad_provider':a['vad_provider'],'vad_tested_range':a['vad_tested_range'],'diarization':a['diarization'],'lip_sync':a['lip_sync'],'receipt_sha256':sha(folder/'perception.json')}
+        seals = p.get('artifact_hashes', {})
+        if material_cuts:
+            clocks = {name: seals.get(str((base/name).resolve())) for name in ('mapping.json', 'shots.json')}
+            if (seals.get(str((folder/'perception.json').resolve())) != receipt_hash
+                    or receipt.get('local_media_only') is not True or not all(clocks.values())
+                    or receipt.get('material_cut_inputs') != clocks):
+                raise ValueError('unsealed material perception or changed cut inputs')
+        def observed_json(name):
+            path = folder/name
+            row, observed = _snapshot(path)
+            key = str(path.resolve())
+            if (receipt['artifact_hashes'].get(key) != observed
+                    or material_cuts and seals.get(key) != observed):
+                raise ValueError('unsealed local evidence')
+            return row
+        v=observed_json('visual_candidates.json'); a=observed_json('audio_candidates.json')
+        data['local_perception']={'coverage':observed_json('chapter_coverage.json'),'black':v['black'],'freeze':v['freeze'],'flash':v['flash'],'gradual_transition_candidates':v['gradual_transition_candidates'],'spectral_boundaries':a['spectral_boundaries'],'caption_alignment_candidates':a['caption_alignment_candidates'],'total_face_layout_samples':len(v['face_layout_samples']),'vad_provider':a['vad_provider'],'vad_tested_range':a['vad_tested_range'],'diarization':a['diarization'],'lip_sync':a['lip_sync'],'receipt_sha256':receipt_hash}
     if audio or p.get('local_audio_records'):
         replay = (target.is_file() and _previous_dispatch(target, phase)
                   and 'local_audio_records_sha256' not in read(target).get('provenance', {}))
@@ -623,6 +658,10 @@ def export(package,out,perception=None,audio=None,phase='independent'):
         local=local_source_anchors(job,manifest,p['identity']['media_sha256'],segments,cues,clock=clock)
         if local:
             data['local_source_anchors']=local
+    if material_cuts:
+        from cut_observations import project
+        source = data['source_mapping']['segments'] if phase == 'source_check' else None
+        data['cut_observations'] = project(audit, cues, v, a, mapping=source)
     if phase=='independent':
         validate_initial_fields(data)
     if target.exists():

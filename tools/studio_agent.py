@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import ntpath
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
@@ -150,6 +151,9 @@ def _workspace(path, *, create=False):
         if (root == root.parent or root.anchor.startswith(("\\\\", "//"))
                 or os.pathsep in str(root) or root.is_relative_to(TOOLS.parent)):
             _invalid()
+        if sys.platform == "darwin":
+            from studio_mac_runtime import require_local_volume
+            require_local_volume(root)
         for parent in [*reversed(root.parents), root]:
             if not _directory(parent, create=create):
                 break
@@ -210,7 +214,7 @@ def _transcript(root, name):
         # Use the same narrow path language on all hosts, including Windows
         # device names, UNC paths, drive-relative names and alternate streams.
         if name.startswith("~") or any(
-                not s or s != s.strip() or s.endswith(".") or (os.path.isreserved(s) if hasattr(os.path, 'isreserved') else PureWindowsPath(s).is_reserved())
+                not s or s != s.strip() or s.endswith(".") or (ntpath.isreserved(s) if hasattr(ntpath, 'isreserved') else PureWindowsPath(s).is_reserved())
                 or re.search(r'[:*?"<>|]', s) for s in parts):
             _invalid()
         path = root / "inbox"
@@ -302,6 +306,13 @@ def _compare(dual, selected, demo):
         }
         if not demo:
             fit = dual["option_comparison"]["duration_fit"][oid]
+            focus = dual.get("topic_check", {}).get("options", {}).get(oid, {})
+            # Pre-R21 receipts hash the original projection. Do not change
+            # their signed summary merely because the reader was upgraded.
+            if focus.get("basis") == "SPOKEN_TRANSCRIPT_ONLY":
+                row.update(matched_term_count=len(focus["keyword_matches"]),
+                           omitted_term_count=len(focus["omitted_terms"]),
+                           context_review_count=_number(focus["review_count"]))
             row.update(speech_sec=_number(fit["speech_sec"]), duration_fit=_enum(
                 fit["status"], "UNSPECIFIED", "UNDER_TARGET", "OVER_TARGET", "ON_TARGET", "INSUFFICIENT_MATERIAL"))
         options.append(row)
@@ -370,6 +381,7 @@ def dispatch(name, args, workspace):
         if name == "studio_status":
             ready = sys.version_info >= (3, 12) and all((TOOLS.parent / file).is_file() for file in (
                 "tools/studio_quickstart.py", "tools/plan_drafter.py", "tools/studio-ui/index.html",
+                "tools/story_focus.py", "tools/interview_review.py", "tools/studio_media_import.py",
                 "tools/video_workflow.py", "tools/subtitle_guard.py", "tools/studio-ui/app.js",
                 "tools/studio-ui/styles.css", "tools/studio_options_view.py", "tools/studio_clients.py",
                 "tools/studio_client_check.py", "tools/studio_connect.py",

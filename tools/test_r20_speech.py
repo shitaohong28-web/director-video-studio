@@ -24,6 +24,14 @@ import studio_speech_view as view
 import studio_speech_worker as worker
 
 
+def saved_plan(*previous):
+    # Include both independently selectable spans just as the window now
+    # verifies them before offering an edit for preview.
+    options = [{"option_id": oid, "keeps": [{"id": "K1", "in_sec": 0, "out_sec": 10}]}
+               for oid in desktop.preview.OPTION.values()]
+    return (*previous, {"goal":"访谈剪辑", "structural_options":{"options":options}})
+
+
 def digest(b):
     return hashlib.sha256(b).hexdigest()
 
@@ -414,7 +422,7 @@ class DesktopTests(FolderCase):
                                timing=True, handoff=True, asr_source=media_sha)
                 p = desktop.preview
                 with self.subTest(action=action, issue=issue), \
-                        patch.object(desktop, "previous", return_value=(40, "in.srt", b"old transcript")), \
+                        patch.object(desktop, "previous", return_value=saved_plan(40, "in.srt", b"old transcript")), \
                         patch.object(p, "_transcript", return_value=(".srt", b"current transcript")), \
                         patch.object(p, "_identity", return_value=current), \
                         patch.object(p, "_exclusive", side_effect=AssertionError()) as write, \
@@ -427,7 +435,7 @@ class DesktopTests(FolderCase):
         media = self.root / "other.mp4"
         media.write_bytes(b"fixture")
         req = dict(action="preview", rights=True, timing=True, media=str(media), asr_source="a"*64)
-        with patch.object(desktop, "previous", return_value=(10, "in.srt", b"text")), \
+        with patch.object(desktop, "previous", return_value=saved_plan(10, "in.srt", b"text")), \
                 patch.object(desktop.preview, "issue_cli", side_effect=AssertionError()), \
                 self.assertRaisesRegex(bridge.Refused, "INPUT_CHANGED"):
             desktop.project(self.workspace, req)
@@ -456,13 +464,13 @@ class OperatorHandoffTests(FolderCase):
     def test_no_model_facing_issuance_or_withdrawal(self):
         for name in ("studio_offer", "studio_follow", "studio_withdraw", "studio_transcribe"):
             self.assertNotIn(name, bridge.SCHEMAS)
-        with patch.object(desktop, "previous", return_value=(40, "read.srt", b"sample")), \
+        with patch.object(desktop, "previous", return_value=saved_plan(40, "read.srt", b"sample")), \
                 patch.object(desktop.preview, "issue_cli", side_effect=AssertionError()), \
                 self.assertRaisesRegex(bridge.Refused, "HANDOFF_CONSENT_REQUIRED"):
             desktop.project(self.workspace, {"action":"offer", "rights":True, "timing":True, "handoff":1})
 
     def test_offer_requires_both_checks_and_a_separate_opt_in(self):
-        with patch.object(desktop, "previous", return_value=(40, "in.srt", b"unused")), \
+        with patch.object(desktop, "previous", return_value=saved_plan(40, "in.srt", b"unused")), \
                 patch.object(desktop.preview, "issue_cli", side_effect=AssertionError()):
             for rights, timing in [(True,False),(False,True)]:
                 with self.assertRaisesRegex(bridge.Refused, "CONSENT_REQUIRED"):
@@ -472,7 +480,7 @@ class OperatorHandoffTests(FolderCase):
         fake = self.root / "fiction.mp4"
         fake.write_bytes(b"placeholder")
         value = dict(status="PERMIT_READY", permit_id=self.token, single_use=True)
-        with patch.object(desktop, "previous", return_value=(40, "in.srt", b"unused")), \
+        with patch.object(desktop, "previous", return_value=saved_plan(40, "in.srt", b"unused")), \
                 patch.object(desktop.preview, "issue_cli", return_value=value), \
                 patch.object(desktop, "rpc", side_effect=AssertionError()):
             result = desktop.project(self.workspace, dict(action="offer", media=str(fake), option="A",

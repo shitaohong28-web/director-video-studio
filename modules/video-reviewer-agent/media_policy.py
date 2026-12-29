@@ -1,4 +1,4 @@
-"""LOCAL_MEDIA_ONLY: fail closed outside a verified network-isolated Windows token."""
+"""LOCAL_MEDIA_ONLY. Production requires a Windows token. Mac supports two bounded workers."""
 from __future__ import annotations
 import ctypes as c,os,socket,sys
 from ctypes import wintypes as w
@@ -30,9 +30,24 @@ def token_network_policy(pid=None):
     finally:
         k.CloseHandle(token)
         if pid: k.CloseHandle(process)
+def activate_mac_worker(proof):
+    """Authenticate this process before admitting a local macOS trial worker."""
+    global _receipt
+    if sys.platform != "darwin" or _receipt is not None:
+        raise RuntimeError("LOCAL_GUARD_UNVERIFIED")
+    from studio_mac_guard import _check_probe, _deny_test
+    for item in ("parent","child"):
+        _check_probe(proof[item])
+    actual = _deny_test(os.environ["DIRECTOR_DENY_PROBE"])
+    if actual != proof["parent"] or actual["pid"] == proof["child"]["pid"]:
+        raise RuntimeError("LOCAL_GUARD_UNVERIFIED")
+    _receipt = {"mode": "LOCAL_MEDIA_ONLY", "pid": os.getpid(),
+                "proof_scope": "macOS interview worker only", "preflight": proof,
+                "media_to_existing_codex": "text summary/metadata only", "external_inference": "DENIED"}
+
 def require_isolated():
     global _receipt
-    if _receipt is not None: return _receipt
+    if _receipt is not None and _receipt.get("pid") == os.getpid(): return _receipt
     token=token_network_policy()
     if not token['is_appcontainer'] or token['standard_network_capabilities']: raise RuntimeError('LOCAL_GUARD_UNVERIFIED: no network-isolated AppContainer, media path stopped')
     # Zero-content permission probe: it must be denied by Windows, not merely time out.
