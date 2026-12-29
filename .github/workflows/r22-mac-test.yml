@@ -84,14 +84,34 @@ jobs:
               env=dict(PATH="/usr/bin",HOME=str(d),TMPDIR=str(d),LANG="en_US.UTF-8",LC_CTYPE="UTF-8")
               cmd=g.profile(d,[])
               print(cmd[:-1])
-              for i,extra in enumerate(["",
-                  '(allow file-read* file-map-executable (subpath "/Library/Frameworks/Python.framework") (subpath "/usr/libexec") (subpath "/private/preboot"))',
+              rules = [
+                  '(allow file-read* (literal "/"))',
+                  '(allow file-read* file-map-executable (subpath "/private/preboot") (subpath "/private/var/db/dyld") (subpath "/Library/Apple") (subpath "/usr/libexec"))',
+                  '(allow file-read* (subpath "/private/var/run") (subpath "/private/var/db/timezone") (subpath "/private/etc"))',
+                  '(allow file-read* (literal "/usr") (literal "/dev") (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/Library"))',
                   '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center"))',
-                  '(allow file-read* (subpath "/private/var/db/timezone") (subpath "/usr/share") (subpath "/usr/lib") (subpath "/private/var/db/SystemPolicyConfiguration"))',
-                  '(allow file-read* file-map-executable process-exec (subpath "/Library/Frameworks/Python.framework"))',
-                  '(allow file-read* file-map-executable (subpath "/Library/Apple") (subpath "/private/preboot") (subpath "/private/var/db/dyld") (subpath "/usr/libexec") (subpath "/usr/local/lib")) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))']):
+                  '(allow file-read* (subpath "/dev"))',
+                  '(allow file-read* (subpath "/private/var/db/eligibilityd") (subpath "/private/var/db/os_eligibility") (subpath "/private/var/db/uuidtext"))',
+                  '(allow file-read* (subpath "/System/Volumes/Preboot") (subpath "/System/Cryptexes") (subpath "/usr/standalone") (subpath "/private/var/db/roots") (subpath "/private/var/db/KernelExtensionManagement"))',
+              ]
+              def boot(extra):
                   a=[*cmd[:-1],cmd[-1]+"\n"+extra,str(g._PYTHON),"-I","-B","-S","-c","print('python init')"]
-                  print(i, g._run(a,env,d,15))
+                  return g._run(a,env,d,15)
+              def isolate(ids):
+                  result=boot("\n".join(rules[i] for i in ids))
+                  print("Boot",ids,result)
+                  return result[0]==0
+              found=[i for i in range(len(rules)) if isolate([i])]
+              if not found and isolate(list(range(len(rules)))):
+                  found=list(range(len(rules)))
+                  for i in range(len(rules)):
+                      ids=[n for n in found if n!=i]
+                      if isolate(ids): found=ids
+              print("Minimal",found)
+              print("System profile", boot('(import "system.sb") (deny network*)'))
+          for x in [Path('/usr/share/sandbox/system.sb'), Path('/System/Library/Sandbox/Profiles/system.sb')]:
+              if x.is_file():
+                  print("System rules", [l for l in x.read_text().splitlines() if any(k in l.lower() for k in ['dyld','cryptex','ignition','/private/','(literal "/")','preboot'])][:30])
           PY
           sleep 4
           /usr/bin/log show --last 35s --style compact --predicate 'eventMessage CONTAINS "deny" AND (eventMessage CONTAINS "ython" OR eventMessage CONTAINS "sandbox-exec")' 2>/dev/null | tail -40 || true
@@ -101,12 +121,14 @@ jobs:
               for p in sorted(base.glob('*ython*.ips'))[-5:]:
                   try:
                       j=json.loads(p.read_text().split('\n',1)[1])
-                      print(p.name, j.get('termination'),j.get('asi'))
+                      print(p.name, j.get('termination'),j.get('asi'),[x.get('symbol') for x in j.get('threads',[{}])[0].get('frames',[])[:15]])
                   except Exception: pass
           PY
+      - name: Finish startup-only diagnostics
+        run: echo 'Startup diagnostics recorded'
       - name: Install public media utilities on the throwaway runner
         id: dependencies
-        if: always() && steps.py.outcome == 'success'
+        if: false
         shell: bash
         run: |
           set -eu
