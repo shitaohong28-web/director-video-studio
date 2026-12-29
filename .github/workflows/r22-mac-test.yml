@@ -112,13 +112,44 @@ jobs:
           import sys
           sys.path.insert(0, str(Path('tools').resolve()))
           import studio_mac, studio_mac_guard as guard
+          import contextlib, io, json, traceback, studio_local
+          from studio_mac import permit
           invoke = guard._run
           def trace(*args):
               code, out, err = invoke(*args)
-              if code:
-                  print("Synthetic diagnostic", code, out[-1200:], err[-2500:])
+              print("Synthetic worker", code, out[-1200:], err[-3000:], file=sys.stderr)
               return code, out, err
           guard._run = trace
+          dispatch = permit._execute
+          def run(script, args, folder):
+              if script != permit.LOCAL:
+                  return dispatch(script, args, folder)
+              sys.argv = [str(script), *args]
+              result = io.StringIO()
+              try:
+                  with contextlib.redirect_stdout(result):
+                      code = studio_local.main()
+                  print("Synthetic result", code, result.getvalue()[-1500:])
+                  print("Generated", [p.name for p in folder.rglob("*")][:40])
+                  return code, json.loads(result.getvalue())
+              except Exception:
+                  traceback.print_exc()
+                  raise
+          permit._execute = run
+          rpc=studio_mac.desk.rpc
+          def diagnose(ws, name, arguments):
+              if name == "studio_preview":
+                  def errors(frame,event,arg):
+                      if event=="exception" and frame.f_code.co_filename==permit.__file__:
+                          print("Synthetic verification",frame.f_code.co_name,frame.f_lineno,str(arg[1])[:240],file=sys.stderr)
+                      return errors
+                  sys.settrace(errors)
+                  try:
+                      return permit.preview(ws,arguments["permit_id"])
+                  finally:
+                      sys.settrace(None)
+              return rpc(ws,name,arguments)
+          studio_mac.desk.rpc = diagnose
           studio_mac._smoke()
           PY
           exit 1
