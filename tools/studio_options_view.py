@@ -21,6 +21,133 @@ def clock(value):
     return text[:-4] if text.endswith(".000") else text
 
 
+def discovered_topics(info):
+    choices = info.get("suggestions") or []
+    if not choices:
+        return ""
+    if info.get("auto_focus"):
+        intro = f'本次优先围绕「{e(info["auto_focus"])}」选段。'
+        if not info.get("single_passage"):
+            intro += "未找到两版都能在同一段满足目标的剪法，请核对跨段衔接。"
+    elif info.get("goal") and info["goal"] != "访谈剪辑":
+        intro = "指定主题未直接命中。以下词组仅供查找，没有替换你的主题或自动翻译。"
+    else:
+        intro = "证据较弱，本次保留通用选段。"
+    items = []
+    for choice in choices:
+        stamps = "、".join(stamp(x) for x in choice["source_sec"])
+        cues = "、".join(label for key,label in (("question","提问"),("has_answer","回应"),("causal","因果"),
+                         ("turn","转折"),("conclusion","总结")) if key in choice.get("signals", []))
+        items.append(f'<li><b>{e(choice["phrase"])}</b>　{int(choice["group_count"])} 处原话　'
+                     f'{cues}<small>原片 {stamps}</small></li>')
+    return (f'<details open><summary>从原话里找到的选题</summary><p>{intro}'
+            '想换角度，可复制下面的词组到工作室主题栏，重新比较。</p>'
+            f'<ul>{"".join(items)}</ul><small>按不同发言中的重复用词和上下文估计，请回听原话。</small></details>')
+
+
+def focus_map(check):
+    if check.get("basis") != "SPOKEN_TRANSCRIPT_ONLY":
+        return ""
+    items = []
+    for row in check["evidence"]:
+        matched = "、".join(row["matched"])
+        text = " · ".join(filter(None, [row["reason"], matched, row["risk"]]))
+        if row.get("related_forms"):
+            text += " · 同段疑似相关词形（未计作精确匹配） " + "、".join(row["related_forms"])
+        items.append(f'<li><time>{clock(row["source_sec"])}</time>　{e(row["keep_id"])}　{e(text)}</li>')
+    omitted = "、".join(check["omitted_terms"])
+    absent = "、".join(check["absent_terms"])
+    notices = (f"<p>原稿里有，选段未提及　{e(omitted)}</p>" if omitted else "")
+    if check.get("fragment_only"):
+        notices += ("<p><b>只匹配到零散用词。</b> 未找到足以确定主题的完整词组，优先保留连贯的原话。"
+                    "请对照下面的原片时间核听，必要时改用原话中的短语或标记必留发言。</p>")
+    if absent:
+        notices += f"<p>原话未直接匹配　{e(absent)}</p>"
+    omitted_items = check.get("omitted_examples", [])
+    if omitted_items:
+        total = int(check.get("omitted_count", len(omitted_items)))
+        notices += f'<details><summary>本版未选的相关原话 · 列出 {len(omitted_items)} / {total} 处</summary>'
+        for skipped in omitted_items:
+            end = f' – {clock(skipped["end_sec"])}' if "end_sec" in skipped else ""
+            notices += (f'<p>可回看原片 {clock(skipped["source_sec"])}{end}　{e(skipped["reason"])}　'
+                        f'{e("、".join(skipped["matched"]))}</p>')
+        notices += '</details>'
+    if not items and not notices:
+        return ""
+    return (f'<details open><summary>主题依据 · {len(check["keyword_matches"])} 个关键词'
+            f'　{check["review_count"]} 处衔接待听</summary>{notices}'
+            f'<ol>{"".join(items)}</ol><aside>时间指向原片。文字匹配仅用于定位，请核对原话、条件和语气。</aside></details>')
+
+
+def story_map(check):
+    beats = check.get("story_beats", [])
+    if not beats:
+        return ""
+    items = []
+    for beat in beats:
+        cues = "、".join(beat["signals"]) or "原话"
+        note = f'<small>{e(beat["note"])}</small>' if beat["note"] else ""
+        items.append(f'<li><b>{e(beat["role"])}</b>　{e(beat["keep_id"])} · {e(cues)}'
+                     f'<time>原片 {clock(beat["source_sec"])} – {clock(beat["end_sec"])}</time>{note}</li>')
+    return ('<details open><summary>叙事脉络 · 按原稿文字推测</summary>'
+            f'<ol class="beats">{"".join(items)}</ol></details>')
+
+
+def context_map(check):
+    rows = check.get("cut_context", [])
+    if not rows:
+        return ""
+    items = []
+    for row in rows:
+        side = "前一条转录" if row["side"] == "before" else "后一条转录"
+        status = f'移至 {e(row["elsewhere"])}' if row["elsewhere"] else "本版未选"
+        excerpt = "原稿节选" if row.get("truncated") else "原稿"
+        items.append(f'<li><b>{e(row["keep_id"])} 在原片的{side}</b>　{status}'
+                     f'<time>{excerpt} {clock(row["start"])} – {clock(row["end"])}</time>'
+                     f'<p>{e(row["excerpt"])}</p><small>{e(row["reason"])}</small></li>')
+    return (f'<details><summary>剪口附近的原话 · {len(items)} 处待核听</summary>'
+            '<p>以下是原片相邻的转录条目，可能只是一句话的一部分。请从原片时间回听完整上下文。</p>'
+            f'<ol>{"".join(items)}</ol></details>')
+
+
+def differences(opts):
+    diff = opts.get("structural_difference")
+    if not diff:
+        return ""
+    first, second = opts["options"]
+    shared = pct(diff["source_overlap_jaccard"])
+    order = ("共同保留的内容换了顺序，请核对先后关系。" if diff["order_differs"]
+             else "共同保留的内容顺序一致，重点比较选段取舍。")
+    closing = [tuple(k["keeps"][-1][name] for name in ("in_sec", "out_sec")) for k in (first, second)]
+    end = ("两版用同一段收尾。" if closing[0] == closing[1]
+           else f"A 版从原片 {clock(closing[0][0])} 开始收尾，B 版从 {clock(closing[1][0])} 开始。")
+    # Include partially overlapping manually authored intervals too.
+    events = {}
+    for bit, opt in enumerate((first, second)):
+        for keep in opt["keeps"]:
+            for key, delta in (("in_sec", 1), ("out_sec", -1)):
+                events.setdefault(Fraction(str(keep[key])), [0, 0])[bit] += delta
+    runs = {1: [], 2: [], 3: []}
+    active = [0, 0]
+    previous = None
+    for at in sorted(events):
+        mask = int(active[0] > 0) + 2 * int(active[1] > 0)
+        if mask:
+            spans = runs[mask]
+            if spans and spans[-1][1] == previous:
+                spans[-1][1] = at
+            else:
+                spans.append([previous, at])
+        active = [a+b for a,b in zip(active, events[at])]
+        previous = at
+    lines = []
+    for mask, title in ((3, "共同保留"), (1, "仅 A 版"), (2, "仅 B 版")):
+        times = "、".join(f"{clock(a)} – {clock(b)}" for a,b in runs[mask])
+        lines.append(f'<dt>{title}</dt><dd>{times or "无"}</dd>')
+    return (f'<aside class="delta">两版原片时长重合度 {e(shared)}（交集 / 并集）。{order}{end}</aside>'
+            f'<details><summary>逐段比较两版取舍 · 按原片时间</summary><dl>{"".join(lines)}</dl></details>')
+
+
 def cut_map(opt, audit):
     keeps = opt["keeps"]
     cuts, spans = [], []
@@ -90,6 +217,8 @@ details[open]>summary{margin-bottom:12px}.cut summary{font-weight:500}.cut b{fon
 .pair p{margin:5px 0;font-size:19px;line-height:1.55}dt,time{font-weight:650}dd{margin:3px 0 16px}
 li{margin:0 0 1.1em}ol,ul{padding-left:1.25em}li p{margin:.3em 0}aside{font-size:15px;color:#476159}
 h2{font-size:19px}code{color:#805622}p{max-width:75ch}
+.delta{margin:12px 0}.beats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;padding:0;list-style:none}
+.beats li{margin:0;padding:10px 14px;border-left:3px solid #7bb69e;background:#f1f4eb}
 @media(max-width:660px){.tabs,.pair{grid-template-columns:1fr;gap:10px}label,article{padding:16px}.cut summary span{float:none;display:block;margin-left:17px}header>div{height:auto;padding-block:14px}.strip{gap:1px}main{padding-top:20px}}
 @media print{article{display:block}details>*{display:block}label{color:#123!important;background:none!important}header{color:#113;background:none}}
 """
@@ -142,7 +271,10 @@ def render_options(brief, title):
         ·　{len(opt["keeps"])} 段　·　复听 {len(audit.get("relisten_ranges", []))} 处</small></label>""")
         cards.append(f"""
         <article id="panel{label}">
+          {story_map(topic_check)}
           {cut_map(opt, audit)}
+          {context_map(topic_check)}
+          {focus_map(topic_check)}
           <details><summary>叙事思路与时长</summary>
           <small>{label} 版{selected}</small><h2>{e(opt["title"])}</h2>
           <strong>{span}</strong>
@@ -163,9 +295,10 @@ def render_options(brief, title):
     <title>{e(title)} · 访谈结构对比</title>
     <style>{STYLE}</style><body><header><div><b><i></i>Director</b><span>访谈工作室　/　文字方案</span></div></header>
     <main><div class="spread"><h1>两种剪法</h1><small>{e(title)} · 选择开场，查看剪口</small></div>
+    {discovered_topics(opts.get("topic_check") or {})}
     <input type="radio" id="optA" name="pick" aria-label="查看 A 版" {"checked" if selected_letter == 'A' else ""}>
     <input type="radio" id="optB" name="pick" aria-label="查看 B 版" {"checked" if selected_letter == 'B' else ""}>
-    <div class="tabs">{''.join(tabs)}</div>{''.join(cards)}
+    <div class="tabs">{''.join(tabs)}</div>{differences(opts)}{''.join(cards)}
     <aside><b>仅供比较</b>　切换卡片不会改动原先选择的 {selected_letter} 版。请回到工作室选择试剪方案。
     <p>{e(opts["recommendation_reason"])}</p>
     <p>{e(comp["ratio_basis"])} 请复听衔接，核对人物身份和原意。</p></aside></main></body></html>"""

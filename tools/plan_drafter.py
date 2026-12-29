@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import story_focus
+
 import copy
 from collections import Counter
 from fractions import Fraction
@@ -1398,7 +1400,12 @@ TRAILING_INCOMPLETE_REGEX = re.compile(
 )
 _QUALIFIER = re.compile(
     r"(?:不一定|不意味着|不能说|不能把|不认为|不总是|并不|并非|不代表|只有|除非|前提|条件是|但不|不等于|"
-    r"\b(?:unless|only if|only when|provided that|except|not necessarily|not always|not all|no guarantee|but not|does not|doesn't|never)\b)",
+    r"\b(?:unless|only if|only when|provided that|except|not necessarily|not always|not all|no guarantee|but not|does not|doesn['’]t|never)\b|"
+    r"^(?:更正一下|说准确点|准确地说|我说错了|我收回|不完全是|还不行|仅限|仅当|"
+    r"(?:但|可|不过|然而)(?:是)?[^。！？]{0,12}(?:没能|没有|并未|不会|不能|不该|不是|未必)|"
+    r"(?:but |however,? )?(?:not (?:yet|quite|really|unless|until|for|without|in|if)|"
+    r"only (?:under|after|for|with|in)|on (?:the )?condition that|I take that back|I misspoke|"
+    r"(?:it|that|this) (?:isn['’]t|wasn['’]t|didn['’]t|won['’]t|can['’]t|is not|was not|did not))\b))",
     re.I,
 )
 _SENTENCE_END = re.compile(r"""[.!?。！？]["”’')）】]*\s*$""")
@@ -1446,6 +1453,31 @@ def _contextual_lead(text: str) -> bool:
 
 def _qualifies(text: str) -> bool:
     return bool(COUNTEREXAMPLE_REGEX.search(text) or _QUALIFIER.search(text))
+
+
+def _short_pause_links(rows, research):
+    """Bridge only registered, brief pauses. Never absorb their time into a quote."""
+    links = {}
+    chapters = story_focus.chapters(research)
+    previous = None
+    for i, row in enumerate(rows):
+        if not _is_lexical(row["text"]):
+            continue
+        left, previous = previous, i
+        if left is None or i == left + 1:
+            continue
+        before = rows[left]
+        if not (0 <= row["start"] - before["end"] <= 2 and all(
+                before["end"] <= item["start"] < item["end"] <= row["start"]
+                and re.fullmatch(r"[\s\[【(（]*(?:silence|laughter|applause|静音|无声|笑声|掌声)[\s\]】)）]*",
+                                 _speech(item), re.I) for item in rows[left+1:i])):
+            continue
+        if (any(_infer_row_attribution(item, None) == "editorial_inference" for item in (before, row))
+                or any(before["start"] < float(c.get("start", 0)) <= row["start"]
+                       for c in chapters if isinstance(c, dict))):
+            continue
+        links[left] = i
+    return links
 
 
 def _turn_break(prev: dict[str, Any], row: dict[str, Any]) -> bool:
@@ -1526,7 +1558,7 @@ def _sentence_bounds(rows: list[dict[str, Any]], idx: int) -> tuple[int, int]:
 def _text_token_set(text: str) -> set[str]:
     clean = re.sub(r"[^\w\u4e00-\u9fff]+", " ", (text or "").lower()).strip()
     tokens: set[str] = set()
-    for part in clean.split():
+    for part in re.findall(r"[\u4e00-\u9fff]+|[^\s\u4e00-\u9fff]+", clean):
         if re.search(r"[\u4e00-\u9fff]", part):
             if len(part) <= 2:
                 tokens.add(part)
@@ -1589,6 +1621,7 @@ def build_deep_narrative_graph(research: dict[str, Any]) -> dict[str, Any]:
     turning_points: list[dict[str, Any]] = []
     counterexamples: list[dict[str, Any]] = []
     conclusions: list[dict[str, Any]] = []
+    pause_links = _short_pause_links(rows, research)
 
     for idx, row in enumerate(rows):
         if not _is_lexical(row["text"]):
@@ -1604,7 +1637,7 @@ def build_deep_narrative_graph(research: dict[str, Any]) -> dict[str, Any]:
             while (q_end + 1 < len(rows) and not _SENTENCE_END.search(rows[q_end]["text"])
                    and _is_lexical(rows[q_end + 1]["text"]) and not _turn_break(rows[q_end], rows[q_end + 1])):
                 q_end += 1
-            answer_idx = q_end + 1
+            answer_idx = pause_links.get(q_end, q_end + 1)
             if answer_idx < len(rows):
                 nxt = rows[answer_idx]
             else:
@@ -1612,6 +1645,7 @@ def build_deep_narrative_graph(research: dict[str, Any]) -> dict[str, Any]:
         else:
             nxt = None
         if (nxt and _is_lexical(nxt["text"]) and not _is_question(_speech(nxt))
+                and attr != "editorial_inference" and _infer_row_attribution(nxt, primary_guest) != "editorial_inference"
                 and not re.match(r"^(?:hello|hi|welcome)\b|^(?:你好|欢迎)", _speech(nxt), re.I)):
             nxt_spk = _speaker(nxt)
             gap = float(nxt["start"] - rows[q_end]["end"])
@@ -1784,6 +1818,7 @@ def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], 
 
     qa_by_answer_idx = {p["answer_index"]: p for p in graph["qa_pairs"]}
     qa_by_question_idx = {p["question_index"]: p for p in graph["qa_pairs"]}
+    pause_links = _short_pause_links(rows, research)
     keep_texts: list[tuple[str, Fraction, Fraction, str, set[str]]] = []
     if not keeps:
         invalid.append("NO_KEEP")
@@ -1812,6 +1847,15 @@ def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], 
         inward = ((ks <= row["start"] or (row["start"], ks) in moves)
                   and (row["end"] <= ke or (row["end"], ke) in moves))
         return (shared_edge or inward) and _whole_row_words(row, ks, ke, words)
+
+    def next_keep_starts_with(pos, start_idx, end_idx):
+        if pos + 1 >= len(keep_intervals):
+            return False
+        _, start, end, _ = keep_intervals[pos+1]
+        if not row_kept(rows[end_idx], start, end):
+            return False
+        attached = rows_in(start, end)
+        return bool(attached and attached[0][0] == start_idx)
 
     if option.get("enforce_word_ownership") and not invalid:
         for left, right in zip(keeps, keeps[1:]):
@@ -1861,9 +1905,10 @@ def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], 
             add_defect("PARTIAL_SENTENCE", "FAIL", kid, "截掉了跨转录段的后半句。", rows[last_idx + 1], "补回后半句。")
         for idx, r in matched:
             if idx in qa_by_question_idx:
-                ans = rows[qa_by_question_idx[idx]["answer_index"]]
-                if not any(row_kept(ans, s, e) for _, s, e, _ in keep_intervals[pos:]):
-                    add_defect("QUESTION_WITHOUT_ANSWER", "WARN", kid, "提问后缺少对应的回答。", ans, "将原回答接在提问之后。")
+                answer_idx = qa_by_question_idx[idx]["answer_index"]
+                ans = rows[answer_idx]
+                if not row_kept(ans, ks, ke) and not next_keep_starts_with(pos, answer_idx, answer_idx):
+                    add_defect("QUESTION_WITHOUT_ANSWER", "WARN", kid, "提问后没有紧接对应的回答。", ans, "将原回答接在提问之后。")
         if pos:
             boundary = keep_intervals[pos - 1][2]
             relisten_ranges.append({"source_range_sec": [float(first_row["start"]), float(first_row["end"])],
@@ -1911,23 +1956,24 @@ def audit_narrative_coherence(research: dict[str, Any], option: dict[str, Any], 
                 )
 
         # 3. NEGATION_OR_QUALIFIER_LOST
-        for nxt_idx in range(last_idx + 1, min(len(rows), last_idx + 3)):
+        next_speech = pause_links.get(last_idx, last_idx + 1)
+        for nxt_idx in range(next_speech, min(len(rows), next_speech + 2)):
             nxt_row = rows[nxt_idx]
             if float(nxt_row["start"] - last_row["end"]) > 8.0 or not _is_lexical(nxt_row["text"]):
                 break
             if _is_question(_speech(nxt_row)):
                 break
-            if nxt_idx > last_idx + 1 and _SENTENCE_END.search(rows[nxt_idx - 1]["text"]):
+            if nxt_idx > next_speech and _SENTENCE_END.search(rows[nxt_idx - 1]["text"]):
                 break
-            if _qualifies(nxt_row["text"]) and not any(
-                    row_kept(nxt_row, s, e) for _, s, e, _ in keep_intervals[pos:]):
+            if _qualifies(_speech(nxt_row)) and not next_keep_starts_with(pos, next_speech, nxt_idx):
+                disposition = ("被移到别处" if is_covered(nxt_row["start"], nxt_row["end"]) else "未完整保留")
                 add_defect(
                     "NEGATION_OR_QUALIFIER_LOST",
                     "FAIL",
                     kid,
-                    f"保留段 {kid} 结束后紧跟限定/反例句「{nxt_row['text'][:36]}」被剪掉，存在断章取义风险。",
+                    f"保留段 {kid} 之后的限定或反例「{nxt_row['text'][:36]}」{disposition}，存在断章取义风险。",
                     nxt_row,
-                    "保留原话后的限定条件或反例，防止改变受访者原本立场。",
+                    "将条件或反例紧接在原话后，核对说话人的立场。",
                 )
                 break
 
@@ -2251,7 +2297,7 @@ def _nearby_setup(rows, previous, current):
 
 def _story_units(
     rows: list[dict[str, Any]], graph: dict[str, Any], words: list[dict[str, Any]],
-    research: dict[str, Any], goal: str | None, *, breaks=None,
+    research: dict[str, Any], goal: str | None, *, breaks=None, budget=None,
 ) -> list[dict[str, Any]]:
     """以完整话轮和句子为最小单元，将问答、指代、限定和结果与必要的前文绑定。"""
     word_spans = [(p0.parse_rational(w["start"]), p0.parse_rational(w["end"])) for w in words]
@@ -2269,6 +2315,9 @@ def _story_units(
             unsafe.add(t)
 
     qa_answers = {p["answer_index"] for p in graph["qa_pairs"]}
+    paused = {a: b for a, b in _short_pause_links(rows, research).items()
+              if b in qa_answers or _needs_reply(_speech(rows[a]))
+              or (_qualifies(_speech(rows[b])) and not _is_question(_speech(rows[b])))}
     marked_turns = sum(r["text"].startswith(">>") for r in rows) >= 2
     # Explicit chapter marks can override a leading pronoun heuristic only.
     # Never detach answers, qualifications, overlapping words or unfinished sentences.
@@ -2312,18 +2361,18 @@ def _story_units(
                 continue
         groups.append([i])
 
-    chapters = (research.get("meta") or {}).get("chapters") or (research.get("analysis") or {}).get("coverage") or []
+    chapters = story_focus.chapters(research)
     units = []
     for indices in groups:
         # 话轮末尾可能另起了一句悬空提问。仅剔除该完整问句，不能连整段论证一起抛弃。
-        while len(indices) > 1 and (TRAILING_INCOMPLETE_REGEX.search(_speech(rows[indices[-1]]))
+        while len(indices) > 1 and indices[-1] not in paused and (TRAILING_INCOMPLETE_REGEX.search(_speech(rows[indices[-1]]))
                                     or _needs_reply(_speech(rows[indices[-1]]))):
             if _joins_sentence(rows[indices[-2]], rows[indices[-1]]):
                 break
             indices = indices[:-1]
         left, right = rows[indices[0]]["start"], max(rows[i]["end"] for i in indices)
-        if (left in unsafe or right in unsafe or TRAILING_INCOMPLETE_REGEX.search(_speech(rows[indices[-1]]))
-                or _needs_reply(_speech(rows[indices[-1]]))):
+        if (left in unsafe or right in unsafe or (indices[-1] not in paused and (
+                TRAILING_INCOMPLETE_REGEX.search(_speech(rows[indices[-1]])) or _needs_reply(_speech(rows[indices[-1]]))))):
             continue
         midpoint = float((left + right) / 2)
         chapter_id, chapter = next(
@@ -2332,37 +2381,79 @@ def _story_units(
             (None, ""),
         )
         txt = " ".join(_speech(rows[i]) for i in indices)
-        roles = {_infer_row_attribution(rows[i], graph["primary_guest_speaker"]) for i in indices}
+        attribution = {i: _infer_row_attribution(rows[i], graph["primary_guest_speaker"]) for i in indices}
+        roles = set(attribution.values())
+        # Keep the full delivery intact, but never cite an editorial inference
+        # as spoken evidence or match a phrase across an intervening narration.
+        spoken = " ".join(_speech(rows[i]) if attribution[i] != "editorial_inference" else "。"
+                          for i in indices)
+        def edge_excerpt(idx, head):
+            if attribution[idx] == "editorial_inference":
+                return None
+            row = rows[idx]
+            text = _speech(row)
+            return {"start": float(row["start"]), "end": float(row["end"]),
+                    "excerpt": text[:120] if head else text[-120:], "truncated": len(text) > 120}
+
         units.append({
             "indices": indices, "start": left, "end": right, "duration": float(right - left),
             "speech_duration": _speech_duration([rows[i] for i in indices]),
-            "chapter_id": chapter_id, "chapter": chapter, "text": txt, "terms": _topic_words(txt + " " + chapter),
-            "question": _is_question(txt), "turn": bool(TURNING_REGEX.search(txt) or PIVOT_REGEX.search(txt)),
-            "qualifier": _qualifies(txt), "causal": bool(CAUSAL_REGEX.search(txt)),
-            "conclusion": bool(CONCLUSION_REGEX.search(txt)),
+            "chapter_id": chapter_id, "chapter": chapter, "text": txt, "spoken_text": spoken,
+            "head": edge_excerpt(indices[0], True), "tail": edge_excerpt(indices[-1], False),
+            "terms": _topic_words(spoken + " " + chapter),
+            "question": _is_question(spoken), "turn": bool(TURNING_REGEX.search(spoken) or PIVOT_REGEX.search(spoken)),
+            "qualifier": any(_qualifies(_speech(rows[i])) for i in indices if attribution[i] != "editorial_inference"),
+            "causal": bool(CAUSAL_REGEX.search(spoken)), "conclusion": bool(CONCLUSION_REGEX.search(spoken)),
             "guest": "interviewee_quote" in roles, "editorial": roles == {"editorial_inference"},
             "contextual_open": _contextual_lead(txt) or bool(re.search(
                 r"^(?:what|when|how|why|was|did|can|could|do)\b[^!.]{0,105}(?:\bthat (?:particular|time|one|day|feeling)\b|"
                 r"\bthe (?:situation|moment|second one|other one)\b)|^(?:那次|那段|这件事|刚才说的)", txt[:120], re.I)),
         })
 
+    # A pause is a separate source gap. If one side cannot be kept intact
+    # (e.g. the reply ends mid-word), neither side is an independent choice.
+    if paused:
+        owners = {j: i for i, u in enumerate(units) for j in u["indices"]}
+        unusable = set()
+        for a, b in paused.items():
+            if a not in owners or b not in owners:
+                unusable.update(owners[k] for k in (a, b) if k in owners)
+            else:
+                units[owners[a]]["requires_next"] = True
+                units[owners[b]]["requires_previous"] = True
+        for i in range(len(units)):
+            if units[i].get("requires_previous") and i-1 in unusable:
+                unusable.add(i)
+        for i in reversed(range(len(units))):
+            if units[i].get("requires_next") and i+1 in unusable:
+                unusable.add(i)
+        units = [u for i, u in enumerate(units) if i not in unusable]
     if len(units) < 2:
         raise PlanDraftError("NARRATIVE_INSUFFICIENT_MATERIAL: 不足两个可独立编排的完整原声单元，请补充带时间轴的访谈。")
     terms = [_topic_words(goal or ""), _topic_words(str((research.get("analysis") or {}).get("overview", "")))]
-    repeated = Counter(w for u in units for w in u["terms"])
+    direct = [_topic_words(u["spoken_text"]) for u in units]
+    # Retain chapter pacing for near-complete cuts. For longer material a
+    # repeated chapter title should not pull unrelated turns into the edit.
+    context = (direct if budget and sum(u["duration"] for u in units) >= 1.6 * budget
+               else [u["terms"] for u in units])
+    repeated = Counter(w for words_in_turn in context for w in words_in_turn)
     for i, u in enumerate(units):
         # A marked follow-up may refer to the event in the preceding turn.
         # Respect explicit chapter changes and gaps in usable source material.
         first = u["indices"][0]
         u["break_before"] = first in boundaries
-        u["needs_setup"] = bool(i and u["contextual_open"] and first not in boundaries
-                                and _nearby_setup(rows, units[i-1], u))
-        echo = sum(1 / repeated[w] for w in u["terms"] & units[-1]["terms"]) if i != len(units)-1 else 0
-        recurring = sum(1 for w in u["terms"] if 2 <= repeated[w] <= max(3, len(units)//3))
-        relevance = sum(min(5, len(t & u["terms"])) * weight for t, weight in zip(terms, (3, 1)))
+        u["needs_setup"] = bool(u.get("requires_previous") or (i and u["contextual_open"]
+                                and first not in boundaries and _nearby_setup(rows, units[i-1], u)))
+        echo = sum(1 / repeated[w] for w in sorted(context[i] & context[-1])) if i != len(units)-1 else 0
+        recurring = sum(1 for w in context[i] if 2 <= repeated[w] <= max(3, len(units)//3))
+        u["query_value"] = min(5, len(terms[0] & direct[i])) * 3
+        relevance = u["query_value"] + min(5, len(terms[1] & context[i]))
         u["relevance"] = min(8, echo * 8) + min(4, recurring) * 0.5 + relevance
         u["has_answer"] = any(j in qa_answers for j in u["indices"])
-        u["closing_value"] = 5 * u["conclusion"] + 7 * (i == len(units)-1) + 1 * u["guest"]
+        u["housekeeping"] = story_focus.housekeeping(u["spoken_text"])
+        u["callback"] = story_focus.callback_start(u["spoken_text"])
+        u["closing_value"] = (9 * u["conclusion"] + 7 * (i == len(units)-1) + u["guest"]
+                              - 20 * u["housekeeping"] - 9 * u["editorial"])
     return units
 
 
@@ -2382,16 +2473,16 @@ def _anchor_units(rows, units, anchors):
 
 
 def _can_lead(unit, first_line):
-    return not unit["contextual_open"] and unit["text"].strip().casefold() != first_line
+    return (not unit["contextual_open"] and not unit["needs_setup"] and "follow_setup" not in unit
+            and not unit["housekeeping"] and not unit["callback"] and not unit["editorial"]
+            and unit["text"].strip().casefold() != first_line)
 
 
 def _marked_scope(units, marks, target):
     """Preserve source marks and their setup, without treating a default budget as a user target."""
     required = dict.fromkeys(marks)
     for i in marks:
-        while units[i]["needs_setup"] and i - 1 not in required:
-            i -= 1
-            required[i] = None
+        required.update(dict.fromkeys(story_focus.bundle(units, i)))
     if target is None or not required:
         return tuple(required), False
     lower, upper = _duration_window(target)
@@ -2428,11 +2519,12 @@ def _marked_scope(units, marks, target):
 
 def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool,
                 first_choice: tuple[int, ...] = (), required: tuple[int, ...] = (),
-                marked_only: bool = False) -> tuple[int, ...]:
+                marked_only: bool = False, passage: range | None = None, pinned: bool = False) -> tuple[int, ...]:
     """在目标时长内组合完整单元。保留相邻语境，并为另一版寻找可独立前置的问答或转折。"""
     # 每个时长桶分别保留连续和跳剪路径，避免逐句枚举所有子集。
     quantum = max(0.2, target / 250)
     lower, upper = _duration_window(target)
+    long_form = len(units) >= 8 and sum(u["duration"] for u in units) >= 1.6 * target
     limit = upper if required else max(upper, sum(sorted(u["duration"] for u in units)[:2]))
     required_duration = float(sum(units[i]["end"] - units[i]["start"] for i in required))
     if required and required_duration > upper:
@@ -2440,34 +2532,47 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
                              f"超出 {target:g} 秒目标的允许范围。请加长目标时长或减少标记。")
     paths = {(0, False, 0): (0.0, 0.0, ())}
     for i, u in enumerate(units):
+        if passage is not None and i not in passage:
+            continue
         next_paths = {}
         choices = (True,) if i in required else (False,) if marked_only else (True, False)
         base = (u["relevance"] + 2 * u["guest"] + 3 * u["has_answer"] + 2 * u["causal"]
-                + 2 * u["turn"] + 1 * u["qualifier"] - 4 * u["editorial"])
+                + 2 * u["turn"] + u["qualifier"] - 4 * u["editorial"] - 12 * u["housekeeping"])
         if alternative:
             base += 2 * u["turn"] + 2 * u["qualifier"] + 1.5 * (i not in first_choice)
         else:
             base += 2 * u["has_answer"] + u["causal"]
         value = (1 + base * 0.5) * math.sqrt(u["duration"] / 10)
+        if long_form and u["duration"] < 8 and not (u["has_answer"] or u["qualifier"] or u["conclusion"]):
+            value *= .5
         for (_, adjacent, _), (score, length, seq) in paths.items():
             if seq and adjacent:
                 prev = units[seq[-1]]
-                adjacent = (u["indices"][0] == prev["indices"][-1] + 1 and u["start"] - prev["end"] <= 2)
+                adjacent = (u.get("requires_previous") or (u["indices"][0] == prev["indices"][-1] + 1
+                            and u["start"] - prev["end"] <= 2 and not u["break_before"] and _same_chapter(prev, u)))
             for take in choices:
+                if (not take and seq and seq[-1] == i-1 and units[i-1].get("requires_next")):
+                    continue
+                if take and "follow_setup" in u and (not seq or seq[-1] != u["follow_setup"]):
+                    continue
+                if take and u["needs_setup"] and (not seq or seq[-1] != i-1):
+                    continue
                 duration = length + u["duration"] if take else length
                 if duration > limit + 1e-8:
                     continue
                 new_score, new_seq = score, seq
                 if take:
-                    bonus = -3 if seq and not adjacent else 0
+                    bonus = (-7 if passage is not None else -3) if seq and not adjacent else 0
                     if not seq:
-                        bonus += 2 * u["question"] - 8 * u["contextual_open"]
+                        bonus += 2 * u["question"] - 8 * (u["contextual_open"] or u["callback"])
                         # The chronological cut needs actual scene setting, especially before
                         # a question containing a reference to an earlier time or event.
                         if not alternative:
                             bonus += max(0.0, 5 - i / 2) * (not u["contextual_open"])
-                    if seq and not adjacent and u["contextual_open"]:
+                    if seq and not adjacent and (u["contextual_open"] or u["callback"]):
                         bonus -= 4
+                    if seq and not adjacent and long_form and not (u["spoken"] & units[seq[-1]]["spoken"]):
+                        bonus -= 2
                     new_score += value + bonus
                     new_seq = seq + (i,)
                 key = (round(duration / quantum), take, min(2, len(new_seq)))
@@ -2477,8 +2582,9 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
 
     candidates = []
     for score, length, seq in paths.values():
-        if len(seq) < 2:
+        if len(seq) < 2 or units[seq[-1]].get("requires_next"):
             continue
+        motivated = True
         if alternative:
             # 前置一个有明确上下文的完整事件，不能把回答从问题中拆走。
             first_line = units[first_choice[0]]["text"].strip().casefold()
@@ -2486,32 +2592,48 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
             def can_open(idx: int) -> bool:
                 return _can_lead(units[idx], first_line)
 
-            if required and required[0] in seq[1:] and can_open(required[0]):
+            shared = sum(units[j]["duration"] for j in seq if j in first_choice)
+            union = sum(units[j]["duration"] for j in sorted(set(seq) | set(first_choice)))
+            independent = shared / union < .85 and can_open(seq[0])
+            if pinned and required and required[0] in seq[1:] and can_open(required[0]):
                 hooks = [required[0]]
             else:
                 hooks = [idx for idx in seq[1:-1] or seq[1:] if can_open(idx)]
-            if not hooks and len(seq) > 2 and can_open(seq[-1]):
-                hooks = [seq[-1]]
+                # A different selection can already offer a real alternative.
+                # Do not move an arbitrary sentence or a payoff for novelty.
+                if independent:
+                    hooks = [j for j in hooks if (units[j]["has_answer"] or units[j]["turn"])
+                             and not units[j]["conclusion"]]
+                elif not hooks and len(seq) > 2 and can_open(seq[-1]):
+                    hooks = [seq[-1]]
             if hooks:
                 def hook_value(j: int) -> float:
                     unit = units[j]
                     return (4 * unit["has_answer"] + 3 * unit["turn"] + 2 * unit["qualifier"]
                             + 5 * bool(re.search(r"\b(?:why|how)\b|为什么|为何|如何", unit["text"], re.I))
-                            + unit["relevance"] + min(2, unit["duration"] / 10))
+                            + unit["relevance"] + min(2, unit["duration"] / 10)
+                            - 12 * unit["conclusion"])
                 hook = max(hooks, key=hook_value)
+                # Where there is enough material, prefer a different passage
+                # over a rearrangement with no discernible editorial reason.
+                motivated = bool(required or independent or units[hook]["turn"]
+                                 or units[hook]["has_answer"] or units[hook]["matched"])
                 score += 0.4 * hook_value(hook)
                 # Move an event together with the follow-up questions that refer to it.
                 start = seq.index(hook)
                 end = start + 1
-                while end < len(seq) and seq[end] == seq[end-1] + 1 and units[seq[end]]["needs_setup"]:
+                while end < len(seq) and seq[end] == seq[end-1] + 1 and (
+                        units[seq[end]]["needs_setup"] or (pinned and seq[end] in required
+                        and story_focus.connected_followup(units[seq[end-1]], units[seq[end]]))):
                     end += 1
                 seq = seq[start:end] + seq[:start] + seq[end:]
-            shared = sum(units[j]["duration"] for j in seq if j in first_choice)
-            union = sum(units[j]["duration"] for j in set(seq) | set(first_choice))
-            if units[seq[0]]["text"].strip().casefold() == first_line or (shared / union >= 0.85 and tuple(sorted(seq)) == seq):
+            if not hooks and not independent:
                 continue
             # 资料充足时优先对照另一条证据链。短访谈允许整组问答重新编排。
             if shared / union >= 0.85:
+                common = [j for j in seq if j in first_choice]
+                if common == sorted(common):
+                    continue
                 score -= 4
         if required:
             length = float(sum(units[i]["end"] - units[i]["start"] for i in seq))
@@ -2521,7 +2643,8 @@ def _plan_units(units: list[dict[str, Any]], target: float, *, alternative: bool
         score += units[seq[-1]]["closing_value"] - (20 + target / 2) * delta / target
         fits = lower <= length <= upper
         speech_fits = not required or float(sum(units[i]["speech_duration"] for i in seq)) >= lower
-        candidates.append((fits and speech_fits, fits, score, -delta, seq))
+        relevant = not units[0].get("fragment_only") or any(units[i]["matched"] for i in seq)
+        candidates.append((fits and speech_fits, fits, relevant, motivated, score, -delta, seq))
     if not candidates and required:
         raise PlanDraftError("ANCHOR_BUDGET: 关键发言和必要语境无法同时组成两个不同版本。请加长目标时长或调整关键发言。")
     if not candidates:
@@ -2546,9 +2669,9 @@ def _build_option(rows: list[dict[str, Any]], units: list[dict[str, Any]], indic
         attrs = {_infer_row_attribution(r, None) for r in rr}
         speakers = {_speaker(r) for r in rr}
         if pos == 0:
-            role = "以原声冷开场" if alternative else "提出核心问题" if u["question"] else "交代背景"
+            role = "以原声冷开场" if alternative and any(i < indices[0] for i in indices) else "提出核心问题" if u["question"] else "交代背景"
         elif pos == len(selected)-1:
-            role = "用原话回应主线"
+            role = "以总结句收束" if u["conclusion"] else "以问答收束" if u["has_answer"] else "以原话收尾，核对是否回应主线"
         elif u["has_answer"]:
             role = "保留追问及回应"
         elif u["qualifier"]:
@@ -2576,7 +2699,7 @@ def _build_option(rows: list[dict[str, Any]], units: list[dict[str, Any]], indic
     reverse = any(b < a for a, b in zip(indices, indices[1:]))
     return {
         "option_id": "OPT_B_TENSION_REORDER" if alternative else "OPT_A_CHRONO_ARC",
-        "title": "方案 B · 先听关键回应，再回看经过" if reverse else "方案 B · 另一组原声切入" if alternative else "方案 A · 按原访谈顺序展开",
+        "title": "方案 B · 先听后段原声，再回看前文" if reverse else "方案 B · 另一组原声切入" if alternative else "方案 A · 按原访谈顺序展开",
         "opening_hook": opening[:160],
         "narrative_thesis": f"从「{opening[:64]}」切入，{'回溯前因后' if reverse else '沿原访谈顺序'}以「{last['text'][-90:]}」收束。",
         "story": {"one_big_question": goal or question or f"如何理解「{opening[:72]}」？",
@@ -2598,10 +2721,12 @@ def suggest_dual_structural_options(
     target = _target(target_duration_sec)
     graph = build_deep_narrative_graph(research)
     words = _lexical_words(research, source_words)
-    units = _story_units(rows, graph, words, research, goal, breaks=break_before_seconds)
+    # The desktop's default project title should never bias retrieval.
+    query = None if goal == "访谈剪辑" else goal
+    budget = target or min(210.0, _available_seconds(rows))
+    units = _story_units(rows, graph, words, research, query, breaks=break_before_seconds, budget=budget)
     marks = _anchor_units(rows, units, anchor_seconds)
     required, marked_only = _marked_scope(units, marks, target)
-    budget = target or min(210.0, _available_seconds(rows))
     if target is None and required:
         # A setup and its follow-up may be two groups but only one possible
         # opening. Allow room for a different lead without relaxing a user limit.
@@ -2617,8 +2742,84 @@ def suggest_dual_structural_options(
                              and _can_lead(units[first], u["text"].strip().casefold()))))
             minimum += min(extra, default=Fraction(0))
         budget = max(budget, float(minimum))
-    a = _plan_units(units, budget, alternative=False, required=required, marked_only=marked_only)
-    b = _plan_units(units, budget, alternative=True, first_choice=a, required=required, marked_only=marked_only)
+    topics = story_focus.discover(units, budget, _topic_words) if not query and not marks else []
+    unranked = units
+    if topics and topics[0]["suggested"]:
+        query = topics[0]["phrase"]
+        units = [dict(u) for u in unranked]
+    focus = story_focus.rank(units, query, budget, _topic_words, pinned=bool(marks))
+
+    def arrange(core, only, passage=None):
+        first = _plan_units(units, budget, alternative=False, required=core, marked_only=only, passage=passage)
+        try:
+            other = _plan_units(units, budget, alternative=True, first_choice=first, required=core,
+                                marked_only=only, passage=passage, pinned=bool(marks))
+        except PlanDraftError:
+            if not focus or not core or marks:
+                raise
+            # Preserve the intact chronological explanation even if the
+            # contrasting edit needs a different entry point.
+            other = _plan_units(units, budget, alternative=True, first_choice=first, passage=passage)
+        return first, other
+
+    low, high = _duration_window(budget)
+    def on_target(seq):
+        elapsed = float(sum(units[j]["end"] - units[j]["start"] for j in seq))
+        spoken = float(sum(units[j]["speech_duration"] for j in seq))
+        return low <= elapsed <= high and spoken >= low
+
+    local = None
+    if topics and query:
+        # Try another supported subject if the top one cannot supply enough
+        # complete, distinct speech. Reset all soft links between attempts.
+        first_attempt = units, query, focus
+        for n, topic in enumerate(topics):
+            if not topic["eligible"]:
+                continue
+            if n:
+                units = [dict(u) for u in unranked]
+                query = topic["phrase"]
+                focus = story_focus.rank(units, query, budget, _topic_words)
+            passage = story_focus.passage(units, topic, budget)
+            terms = _topic_words(query)
+            for core in (tuple(i for i in focus if i in passage), ()):
+                try:
+                    pair = arrange(core, False, passage)
+                except PlanDraftError:
+                    continue
+                if all(on_target(s) and any(terms <= units[i]["spoken"] for i in s) for s in pair):
+                    local = pair
+                    break
+                if not core:
+                    break
+            if local:
+                topics[0]["suggested"] = False
+                topic["suggested"] = True
+                break
+        if not local:
+            units, query, focus = first_attempt
+    if local:
+        a,b = local
+    elif focus:
+        # A partial topic match is not an operator instruction. Abandon the
+        # soft constraint when the context cannot yield two legal proposals.
+        try:
+            enough = sum(units[i]["speech_duration"] for i in focus) >= _duration_window(budget)[0]
+            a, b = arrange(focus, len(focus) >= 2 and enough)
+        except PlanDraftError:
+            a, b = arrange((), False)
+        else:
+            if target is not None:
+                if not all(on_target(seq) for seq in (a, b)):
+                    try:
+                        fallback = arrange((), False)
+                    except PlanDraftError:
+                        pass
+                    else:
+                        if sum(map(on_target, fallback)) > sum(map(on_target, (a, b))):
+                            a, b = fallback
+    else:
+        a, b = arrange(required, marked_only)
     opt_a = _build_option(rows, units, a, False, goal)
     opt_b = _build_option(rows, units, b, True, goal)
     doc = build_dual_structural_options(
@@ -2626,23 +2827,31 @@ def suggest_dual_structural_options(
         recommendation_reason="待比较两种编排的语义风险与时长。", max_narration_ratio=max_narration_ratio,
     )
     _compare_options(research, doc, target, source_words=source_words)
-    goal_terms = _topic_words(goal or "")
+    goal_terms = _topic_words(query or "")
     doc["topic_check"] = {
         "goal": goal, "anchor_seconds": list(dict.fromkeys(anchor_seconds or [])),
         "needs_topic_review": True, "automatic_translation": False, "options": {},
     }
+    if topics:
+        doc["topic_check"]["suggestions"] = topics
+        doc["topic_check"]["auto_focus"] = query
+        doc["topic_check"]["single_passage"] = bool(local)
+    elif goal_terms and not marks and not any(u["matched"] for u in units):
+        # A cross-language title is not silently replaced with a different
+        # goal. Offer actual source phrases only as a manual search aid.
+        alternatives = story_focus.discover(units, budget, _topic_words)
+        if alternatives:
+            doc["topic_check"]["suggestions"] = [dict(t, suggested=False) for t in alternatives]
     if break_before_seconds:
         doc["topic_check"]["break_before_seconds"] = list(dict.fromkeys(break_before_seconds))
     for opt, indices in zip(doc["options"], (a, b)):
-        selected_terms = set().union(*(units[i]["terms"] for i in indices))
         checks = []
         for idx, times in marks.items():
             keep = opt["keeps"][indices.index(idx)]
             checks.append({"at": times, "keep_id": keep["id"], "source_start": keep["in_sec"],
                            "source_end": keep["out_sec"], "excerpt": units[idx]["text"][:200]})
         doc["topic_check"]["options"][opt["option_id"]] = {
-            "keyword_matches": sorted(goal_terms & selected_terms), "anchors": checks,
-            "no_goal_terms_found": bool(goal_terms and not (goal_terms & selected_terms))}
+            **story_focus.evidence(units, indices, goal_terms), "anchors": checks}
     doc["auto_structure"] = {"version": 1, "timeline_sha256": {
         opt["option_id"]: _geometry_digest(opt) for opt in doc["options"]
     }}

@@ -1,4 +1,4 @@
-"""Explicit local transcription for the Windows operator, outside the remote tool catalog."""
+"""Explicit local transcription for the desktop operator, outside the remote tool catalog."""
 from __future__ import annotations
 
 import argparse
@@ -80,6 +80,9 @@ def _review_receipt(receipt):
         details = str(receipt.get("worker_error", ""))
         cause = next((s for s in MESSAGES if s in details), "SPEECH_TRANSCRIBE_FAILED")
         raise bridge.Refused(cause, MESSAGES[cause])
+    if sys.platform == "darwin":
+        from studio_mac_guard import verify_receipt
+        return verify_receipt(receipt, "transcribe")
     proof, launch = receipt["preflight"]["proof"], receipt["launch"]
     token = launch["suspended_token"]
     if (receipt["mode"] != "ZERO_CAPABILITY_COMMAND" or receipt["acl_cleanup"] != "REVOKED"
@@ -138,7 +141,8 @@ def _resolve(config, src, store, identity, *, refresh=False):
         # A timed out process cannot execute its finally block. Touch only
         # our two temporary files, once the launcher has closed the job and
         # revoked access. Never remove receipts, subtitle drafts or a tree.
-        if receipt.get("acl_cleanup") == "REVOKED":
+        if (receipt.get("acl_cleanup") == "REVOKED" or
+                (sys.platform == "darwin" and receipt.get("process_cleanup") == "EXITED")):
             _discard_intermediates(scratch, created)
         _review_receipt(receipt)
     except (TypeError, KeyError, OSError, ValueError, UnicodeError) as exc:
@@ -177,7 +181,12 @@ def transcribe(workspace, media, *, consent, language="auto", refresh=False):
         raise bridge.Refused("PREVIEW_REQUIRED", "请先配置本机试剪与自动字幕。")
     binding = preview._identity(config, src, b"")
     try:
-        lock_sha = runtime.verify(runtime.location(site))
+        if sys.platform == "darwin":
+            from studio_mac_runtime import verify
+            verify(config, speech=True)
+            lock_sha = binding["runtime_manifest"]
+        else:
+            lock_sha = runtime.verify(runtime.location(site))
     except (OSError, ValueError):
         raise bridge.Refused("SPEECH_RUNTIME_REQUIRED", "请先在环境配置里选装并校验本机自动字幕。") from None
     identity = _fingerprint(binding["media"], language, lock_sha, binding["runtime_manifest"])
@@ -208,7 +217,7 @@ def transcribe(workspace, media, *, consent, language="auto", refresh=False):
             "source_sha256": binding["media"], "cache": cache, "language": result["language"],
             "duration_ms": result["duration_ms"], "cues": result["cues"],
             "check_count": len(result["check_points"]), "skipped_non_dialogue": result["skipped_non_dialogue"],
-            "acl_cleanup": "REVOKED", "human_approval": False, "final": False}
+            "acl_cleanup": preview.isolation_fields()[1], "human_approval": False, "final": False}
 
 
 def main():

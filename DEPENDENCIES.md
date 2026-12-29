@@ -1,8 +1,16 @@
 ﻿# 依赖、配置与运行权限
 
+Mac 用户请直接查看 [macOS 试用版](MACOS.md)。下方安装命令、便携包和 AppContainer 适用于 Windows。两种系统的媒体运行环境和验收凭据相互独立。
+
 源码 ZIP 不随附解释器、媒体程序、模型、字体或私人素材。Windows x64 推荐便携环境。已经维护 Python 和媒体程序的用户可以跳到[手动方式](#先验证离线功能)。两者分开配置。
 
 ## 便携环境
+
+Windows 窗口先检查安装计划。文字模式只需要 Python。试剪模式增加 FFmpeg，语音模式再增加识别程序和模型。已验证的工具与本地缓存按组件复用。下载量与安装过程中需要的空闲空间分开计算。预检不访问网络。
+
+把运行目录放在支持 Windows 权限和硬链接的本机 NTFS 卷。exFAT 盘可以用作只读离线包来源。空间不足时可在当前 PowerShell 进程设置 `$env:DVS_PORTABLE_ROOT` 为独立的本地目录，再从同一个窗口启动 `.\Studio.cmd`。不要把运行目录设在源码里。
+
+用脚本安装时，在相同的模式和来源参数后加 `-DryRun` 查看 `ready`、`issues`、`required_bytes` 和 `plan_id`。核对后移除 `-DryRun` 并附上 `-ExpectedPlan` 和该编号。若文件、模式或安装来源变化，重新检查计划。仅当检测到可以隔离的损坏下载片段时，窗口会询问是否另存该片段。确认后保留备份，再次检查后才会安装。
 
 Windows x64 上完整解压后双击 `Studio.cmd`。打开窗口不会下载。先核对[基础组件](tools/portable-lock.json)和[语音组件](tools/speech-lock.json)的来源、版本及校验值。控制台 `Setup.cmd` 的 1 配置试剪，2 只配文字，3 选择试剪用的两个 ZIP，4 下载试剪及语音组件，5 从本机指定全部四个文件，0 取消。语音组件单独选装。无需付费插件、API 密钥或在线模型账号。
 
@@ -85,6 +93,35 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 doctor
 3. 否则在 `VIDEO_DIRECTOR_HOME` 或默认私有目录 `%USERPROFILE%\.video-director` 查找 environment.json 和 config\environment.json。未自定义私有目录时还兼容旧版 `%LOCALAPPDATA%\DirectorVideoStudio\home\config\environment.json`。发现多份会停止，请明确选择。损坏文件不会触发回退或自动覆盖。
 
 默认首次写到 `%USERPROFILE%\.video-director\environment.json`，数据目录为同级的 `%USERPROFILE%\.video-director-workspace`。显式 `--home` 首次沿用该目录下的 config\environment.json，后续可将 VIDEO_DIRECTOR_HOME 指向该目录。显式 `--config` 首次默认在配置旁创建“文件主名-workspace”目录。已存在的配置始终保留。要新增媒体路径，可备份后编辑现有文件，或用新的文件名重新配置。重复运行时不要把其他工作区的路径传给旧文件。
+
+## 便携版预览审片
+
+只要播放试片、查看闪帧和低声提示，直接打开 `material-preview/review.html` 即可。想请两名独立审片员复核，请在 Windows x64 上先配置试剪，再点「配置审片工具」。它复用便携版的 Python 3.14.11 与视频工具，无需安装 Orkas、Node、全局 Python 或语音模型。完整制作链仍按下一节单独配置。
+
+本机组件从 PyPI 获取。请先核对 [NumPy](https://pypi.org/project/numpy/2.6.0/)、[Pillow](https://pypi.org/project/pillow/13.0.0/)、[OpenCV](https://pypi.org/project/opencv-python-headless/4.13.0.92/) 与 [WebRTC VAD](https://pypi.org/project/webrtcvad-wheels/2.0.14.post1/) 的来源和条款。[清单](tools/review-lock.json)列出固定文件名、地址、字节数与 SHA-256。下载约 59 MiB，另留至少 185 MiB 用于安装，并为每次预览的本地证据预留空间。只写入便携目录。断线后重复安装可续传，在线缓存中的坏件会另存。离线目录须含四个原名 whl，选择离线包不会转为联网。
+
+```powershell
+# 默认只查看计划。后两种安装方法任选一种。
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable review-setup
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable review-setup --download
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable review-setup --cache $cache
+# 离线复查文件和运行库
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-studio.ps1 portable review-setup --check
+```
+
+`REVIEW_TOOLS_READY` 表示基础视频工具、四个本机库和合成数据探测通过。若出现 `REVIEW_NATIVE_RUNTIME_UNAVAILABLE`，检查所用 Windows x64 的运行库是否完整，勿单独下载散落的 DLL。已安装文件损坏时保留现有目录，在新的 `DVS_PORTABLE_ROOT` 重新配置。
+
+在有权读取该项目的原生 Codex 主控会话中，把 `$movie` 设为已生成的 `material-preview\preview.mp4` 完整路径，`$source` 指向当时导入的同一原片。保持原有 SRT、报告、草稿和登记文件的相对位置。确认允许主控向独立审片员提供限定的文字和测量摘要后，再运行下面的命令。
+
+```powershell
+$entry = @('-NoProfile','-ExecutionPolicy','Bypass','-File','.\start-studio.ps1','portable')
+$receipt = powershell @entry review-start --preview $movie --source $source | ConvertFrom-Json
+if ($receipt.status -ne 'PASS' -or $receipt.acl_cleanup -ne 'REVOKED' -or $receipt.result.status -ne 'PILOT_TASK_READY') { throw '请检查隔离回执' }
+$flow = $receipt.result.workflow
+powershell @entry review-task advance --workflow $flow
+```
+
+主控沿用同一个会话、工作室副本和 `$flow`。只处理本次返回的待办。按 `claim`、原生新上下文派发、`bind`、`complete`、`advance` 的顺序推进。所有写操作都须带 `--workflow`、`--task-id` 和 `--executor`。认领时用 `pending_agent:` 加本次唯一名称。绑定时再传 `--agent` 和 `--invocation`，后者指向该流程目录里的 `native-任务编号-invocation.json`，使用实际执行事件。完成时用绑定后的执行者，工具按任务中指定的文件名核对结果与日志。只有初评封存后才能进入原片回查。若会话不支持原生身份和事件核验，保留人工复核。不得自签或将任务就绪计作已审片。此入口没有返工、FINAL 或发布权限。
 
 ## 完整本地媒体的额外条件
 

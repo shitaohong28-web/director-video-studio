@@ -14,7 +14,8 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import studio_agent as bridge
-from studio_client_check import CheckFailed, check_stdio, exercise, verify_run
+from studio_client_check import (CLIENT_CHOICES, LOCAL_PREFIX, CheckFailed, SessionReceipt,
+                                 check_stdio, exercise, verify_run)
 
 ENTRY = TOOLS / 'studio_agent.py'
 FLAGS = ['-B', '-E', '-s', '-X', 'utf8']
@@ -46,6 +47,11 @@ def server_spec(workspace):
             'args': [*FLAGS, str(ENTRY), 'serve', '--workspace', str(workspace)]}
 
 
+def function_spec(workspace, action='serve-functions'):
+    return {'command': str(Path(sys.executable).resolve()),
+            'args': [*FLAGS, str(Path(__file__).resolve()), action, '--workspace', str(workspace)]}
+
+
 def templates(workspace):
     spec = server_spec(workspace)
 
@@ -58,12 +64,10 @@ def templates(workspace):
         result[rel] = encode({root: {NAME: entry}})
     for rel in ('Claude-Code/CLAUDE.md', 'Antigravity/AGENTS.md', 'Gemini/GEMINI.md'):
         result[rel] = INSTRUCTIONS.encode('utf-8')
-    # The host executes this command with a single function call on stdin.
-    # It decides whether the resulting tool message is returned to the model.
+    # The host chooses one-shot or persistent stdio and whether to relay any result.
     result['DeepSeek/tools.json'] = encode(bridge.function_tools())
-    result['DeepSeek/dispatch.json'] = encode({
-        'command': spec['command'], 'args': [*FLAGS, str(Path(__file__).resolve()), 'dispatch',
-                                           '--workspace', str(workspace)]})
+    for action in ('dispatch', 'serve-functions'):
+        result[f'DeepSeek/{action}.json'] = encode(function_spec(workspace, action))
     result['README.md'] = (
         '# 本机 Agent 项目\n\n将相应子文件夹作为独立工作区打开，在客户端检查工具配置并按提示信任。'
         '客户端只支持用户级配置时，将对应 JSON 中的 director-video 条目合并到已有配置，切勿整份覆盖。'
@@ -110,8 +114,50 @@ def check_bridge(workspace):
     return check_stdio(server_spec(workspace))
 
 
-def dispatch_message(raw, workspace):
-    """One Chat Completions tool_calls element, no credentials or HTTP."""
+def client_config(workspace, client):
+    """Read just the intended registration or local templates. Never return paths or commands."""
+    import studio_connect as connect
+
+    if client not in CLIENT_CHOICES:
+        raise CheckFailed('INVALID_ARGUMENTS')
+    if client in connect.PATHS:
+        scope = 'PROJECT' if client in connect.PROJECTS else 'USER'
+        result = connect.connect(client, workspace, apply=False)
+        if result['status'] == 'UNCHANGED':
+            state = 'MATCH'
+        elif result['status'] == 'DRY_RUN':
+            state = 'MISSING' if result['action'] == 'CREATE' else 'ENTRY_MISSING'
+        else:
+            state = {'SERVER_CONFLICT': 'CONFLICT', 'INVALID_CONFIG': 'INVALID'}.get(
+                result.get('error'), 'UNAVAILABLE')
+    else:
+        scope = 'LOCAL_TEMPLATE'
+        files = ('MCP/server.json',) if client == 'mcp' else (
+            'DeepSeek/tools.json', 'DeepSeek/serve-functions.json', 'DeepSeek/dispatch.json')
+        state = 'MATCH'
+        try:
+            root = bridge._workspace(workspace)
+            if root.name != 'agents':
+                raise ValueError
+            expected = templates(root)
+            for relative in files:
+                path = root.parent / 'clients' / relative
+                for directory in (path.parent.parent, path.parent):
+                    bridge._plain(directory, directory=True)
+                current = connect.snapshot(path)
+                if current is None:
+                    state = 'MISSING'
+                    break
+                if current[-1] != expected[relative]:
+                    state = 'CONFLICT'
+        except FileNotFoundError:
+            state = 'MISSING'
+        except (OSError, ValueError, TypeError, bridge.Refused, connect.Blocked):
+            state = 'UNAVAILABLE'
+    return {'scope': scope, 'status': state, 'client_execution': 'NOT_RUN'}
+
+
+def _function_call(raw):
     if len(raw) > bridge.MAX_REQUEST:
         raise ValueError('Call too large')
     data = bridge._decode(raw)
@@ -123,18 +169,59 @@ def dispatch_message(raw, workspace):
     if (not isinstance(fn, dict) or set(fn) != {'name', 'arguments'}
             or not isinstance(fn.get('name'), str) or not isinstance(fn.get('arguments'), str)):
         raise ValueError('Invalid function')
-    args = bridge._decode(fn['arguments'].encode('utf-8'))
-    reply = bridge.dispatch(fn['name'], args, workspace)
-    return {'role': 'tool', 'tool_call_id': data['id'], 'content': bridge._encode(reply)}
+    return data['id'], fn['name'], bridge._decode(fn['arguments'].encode('utf-8'))
+
+
+def _tool_message(ident, reply):
+    return {'role': 'tool', 'tool_call_id': ident, 'content': bridge._encode(reply)}
+
+
+def dispatch_message(raw, workspace):
+    """One Chat Completions tool_calls element, no credentials or HTTP."""
+    ident, name, args = _function_call(raw)
+    return _tool_message(ident, bridge.dispatch(name, args, workspace))
+
+
+def serve_functions(workspace, stream, output, *, local_exercise=False):
+    """One local JSONL session. Never accept caller-supplied identity or workspace in a frame."""
+    hint = LOCAL_PREFIX + 'deepseek' if local_exercise else None
+    session = SessionReceipt(workspace, hint, 'function-jsonl')
+    seen = set()
+    while line := stream.readline(bridge.MAX_REQUEST + 1):
+        if len(line) > bridge.MAX_REQUEST:
+            while line and not line.endswith(b'\n'):
+                line = stream.readline(bridge.MAX_REQUEST + 1)
+            bridge._write(output, {'error': 'REQUEST_TOO_LARGE'})
+            continue
+        try:
+            ident, name, args = _function_call(line)
+        except (ValueError, TypeError, RecursionError):
+            bridge._write(output, {'error': 'INVALID_CALL_OR_UNAVAILABLE'})
+            continue
+        if ident in seen:
+            reply = {'error': 'DUPLICATE_CALL_ID'}
+        elif len(seen) >= 4096:
+            reply = {'error': 'SESSION_LIMIT'}
+        else:
+            seen.add(ident)
+            if name == 'studio_preview' and not session.ready:
+                reply = {'error': 'STATUS_REQUIRED'}
+            else:
+                reply = bridge.dispatch(name, args, workspace)
+                session.observe(name, reply)
+        bridge._write(output, _tool_message(ident, reply))
+    return 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('action', choices=['dispatch', 'check'])
+    parser.add_argument('action', choices=['dispatch', 'serve-functions', 'check'])
     parser.add_argument('--workspace', type=Path, required=True)
     parser.add_argument('--portable', action='store_true')
+    parser.add_argument('--client', choices=CLIENT_CHOICES, help='要检查的客户端或函数宿主')
+    parser.add_argument('--local-exercise', action='store_true', help=argparse.SUPPRESS)
     checks = parser.add_mutually_exclusive_group()
-    checks.add_argument('--exercise', choices=['mcp', 'deepseek'],
+    checks.add_argument('--exercise', nargs='?', const='selected', choices=[*CLIENT_CHOICES, 'selected'],
                         help='用本地 MCP 或函数宿主实调演示和同一编号的摘要，不使用模型')
     checks.add_argument('--verify-run', help='只读核对本地调用记录、摘要和对应文件')
     parser.add_argument('--transcript', help='仅在演练时追加处理指定收件箱文件')
@@ -144,19 +231,40 @@ def main(argv=None):
     try:
         if (not args.exercise and any(v is not None for v in
                 (args.transcript, args.target_duration_sec, args.option))) or (
-                args.action == 'dispatch' and (args.exercise or args.verify_run is not None)):
+                args.action != 'check' and (args.exercise or args.verify_run is not None or args.client
+                                            or args.portable)) or (
+                args.local_exercise and args.action != 'serve-functions'):
             raise CheckFailed('INVALID_ARGUMENTS')
         if args.action == 'check':
+            if args.exercise not in (None, 'selected', 'mcp', 'deepseek'):
+                if args.client and args.client != args.exercise:
+                    raise CheckFailed('INVALID_ARGUMENTS')
+                args.client = args.exercise
             if args.exercise:
-                message = exercise(args.workspace, args.exercise, transcript=args.transcript,
+                if args.exercise == 'selected' and not args.client:
+                    raise CheckFailed('INVALID_ARGUMENTS')
+                transport = ('deepseek' if args.client == 'deepseek' else 'mcp') if args.client else args.exercise
+                if args.exercise not in ('selected', transport, args.client):
+                    raise CheckFailed('INVALID_ARGUMENTS')
+            config = client_config(args.workspace, args.client) if args.client else None
+            if args.exercise:
+                message = exercise(args.workspace, transport, client=args.client, transcript=args.transcript,
                                    target_duration_sec=args.target_duration_sec, option=args.option or 'A')
             elif args.verify_run is not None:
-                message = verify_run(args.workspace, args.verify_run)
+                message = verify_run(args.workspace, args.verify_run, client=args.client)
+            elif args.client:
+                message = {'status': 'CONFIG_CHECKED', 'selected_client': args.client,
+                           'model_request': 'NOT_RUN', 'native_reviewer': 'NOT_RUN'}
             else:
                 message = {'status': 'MCP_OK', 'tools': check_bridge(args.workspace)}
-            if args.portable and args.verify_run is None:
+            if config is not None:
+                message['config'] = config
+            elif args.portable and args.verify_run is None:
                 from studio_portable import inspect_site
                 message.update(inspect_site(args.workspace.parent))
+        elif args.action == 'serve-functions':
+            return serve_functions(args.workspace, sys.stdin.buffer, sys.stdout.buffer,
+                                   local_exercise=args.local_exercise)
         else:
             message = dispatch_message(sys.stdin.buffer.read(bridge.MAX_REQUEST + 1), args.workspace)
     except CheckFailed as exc:
@@ -171,4 +279,5 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    sys.modules['studio_clients'] = sys.modules[__name__]
     raise SystemExit(main())
