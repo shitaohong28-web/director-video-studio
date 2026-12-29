@@ -39,6 +39,13 @@ def enhance(package,out,vendor=None):
     import numpy as np,cv2,webrtcvad
     python_network_deny()
     key=digest({'version':VERSION,'media':p['identity']['media_sha256'],'audio':sha(base/'audio.wav'),'cues':sha(base/'subtitles.json'),'cv2':cv2.__version__,'numpy':np.__version__,'vad':webrtcvad.__version__,'size':[WIDTH,HEIGHT]})
+    cut_inputs = None
+    if 'material_cut_audit_sha256' in p['identity']:
+        # Scene detections are distinct from planned joins even when their times nearly coincide.
+        cut_inputs = {name: sha(base/name) for name in ('mapping.json', 'shots.json')}
+        if any(p['artifact_hashes'].get(str((base/name).resolve())) != value for name,value in cut_inputs.items()):
+            raise ValueError('unsealed material cut inputs')
+        key = digest([key, p['identity']['material_cut_audit_sha256'], cut_inputs])
     out.mkdir(parents=True,exist_ok=True); receipt=out/'perception.json'
     if receipt.exists():
         old=read(receipt)
@@ -141,6 +148,10 @@ def enhance(package,out,vendor=None):
     write(out/'chapter_coverage.json',chapter)
     result={'schema_version':1,'version':VERSION,'key':key,'media_sha256':p['identity']['media_sha256'],'package':str(Path(package).resolve()),'local_media_only':True,'network_guard':guard,'child_token':child_token,'cv2_version':cv2.__version__,'all_frame_count':len(times),'visual_candidates':{'black':len(black),'freeze':len(freeze),'flash':len(flash),'gradual':len(ramps)},'audio_activity_seconds':round(voiced_seconds,3),'wall_seconds':round(time.perf_counter()-start_clock,3),'limitations':['candidate metrics do not judge quality','continuous hearing, visual semantics and lip sync not completed','Haar layout estimates are not verified occlusion','WebRTC VAD may miss soft speech'],'artifact_hashes':{str(f.resolve()):sha(f) for f in out.iterdir() if f.is_file() and f.name!='perception.json'}}
     if sha(media)!=p['identity']['media_sha256']: raise ValueError('master changed during analysis')
+    if cut_inputs is not None:
+        if any(sha(base/name) != value for name,value in cut_inputs.items()):
+            raise ValueError('material cut inputs changed during analysis')
+        result['material_cut_inputs'] = cut_inputs
     result['numpy_version']=np.__version__; result['vad_version']=webrtcvad.__version__
     write(receipt,result); return result
 if __name__=='__main__':

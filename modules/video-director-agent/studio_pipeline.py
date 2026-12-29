@@ -562,6 +562,32 @@ def require_review_gate(d, approval, *, frozen=False):
         raise vd.DirectorError("REVIEW_GATE: " + str(exc)) from exc
 
 
+def production_rights(rights):
+    """Unscoped legacy editing grants remain valid. Local trials never authorize FINAL."""
+    return (isinstance(rights, dict) and rights.get("editable") is True
+            and isinstance(rights.get("basis"), str) and bool(rights["basis"].strip())
+            and not rights.get("revoked")
+            and str(rights.get("scope", "")).strip().lower() not in {"isolated_test", "public_offline_demo"})
+
+
+def verify_final_source(d):
+    """Use the same source and permission checks for a prompt and for an actual approval."""
+    plan = vd.read(d.job / vd.p0.PLAN_NAME)
+    source = vd.read(d.job / "source_manifest.json")
+    rights = source.get("rights")
+    if (not production_rights(rights) or not isinstance(rights.get("inputs", []), list)
+            or not all(production_rights(item) for item in rights.get("inputs", []))):
+        raise vd.DirectorError("PRODUCTION_RIGHTS_REQUIRED: current source lacks production editing rights")
+    if d.m.get("studio_task"):
+        from studio_assets import validate_asset_plan
+        if not all(production_rights(asset.get("rights")) for asset in d.m["studio_task"]["brief"]["assets"]):
+            raise vd.DirectorError("PRODUCTION_RIGHTS_REQUIRED: invalid asset permission")
+        validate_asset_plan(d, plan)
+    elif (vd.filehash(source["media_path"]) != source.get("sha256")
+            or plan.get("source_hash") != source.get("sha256")):
+        raise vd.DirectorError("Current source bytes / rights no longer match the approved Plan")
+
+
 def verify_final_authority(d, approval, *, frozen=False):
     """Verify current independent and human evidence for the bound candidate."""
     proof = d.m.get('independent_review', {})
@@ -572,16 +598,7 @@ def verify_final_authority(d, approval, *, frozen=False):
     else:
         d.require_candidate_certification()
     require_review_gate(d, approval, frozen=frozen)
-    plan=vd.read(d.job/vd.p0.PLAN_NAME)
-    if d.m.get('studio_task'):
-        from studio_assets import validate_asset_plan
-        validate_asset_plan(d,plan)
-    else:
-        source=vd.read(d.job/'source_manifest.json')
-        if (vd.filehash(source['media_path']) != source.get('sha256')
-                or plan.get('source_hash') != source.get('sha256')
-                or source.get('rights',{}).get('editable') is not True):
-            raise vd.DirectorError('Current source bytes / rights no longer match the approved Plan')
+    verify_final_source(d)
     verify_human_event(d, approval)
 
 

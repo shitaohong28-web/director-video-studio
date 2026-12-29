@@ -266,9 +266,15 @@ class StudioWorkbenchHandler(BaseHTTPRequestHandler):
             nonlocal fh
             fh = handles.enter_context(path.open("rb"))
             return fh
-        meta, media_path = exporter.resolve_current_candidate_media(job, manifest, {}, plan_hash, open_stream=open_candidate)
+        # A Range request is independent of any previous snapshot. Never serve
+        # REVIEW as a substitute for a damaged or partially committed FINAL.
+        delivery = {}
+        frozen = vd.freeze_started(job, manifest, p0.load_state(job))
+        if frozen:
+            delivery = vd.Director(job, read_only=True).delivery_manifest(verify_sealed_receipt_only=True)
+        meta, media_path = exporter.resolve_current_candidate_media(job, manifest, delivery, plan_hash, open_stream=open_candidate)
         if not meta.get("playable") or media_path is None:
-            status = HTTPStatus.CONFLICT if meta.get("mode") in {"STALE_CANDIDATE_BLOCKED", "CANDIDATE_HASH_MISMATCH", "CANDIDATE_BINDING_MISSING"} else HTTPStatus.NOT_FOUND
+            status = HTTPStatus.CONFLICT if meta.get("mode") in {"STALE_CANDIDATE_BLOCKED", "CANDIDATE_HASH_MISMATCH", "CANDIDATE_BINDING_MISSING", "FINAL_FREEZE_BLOCKED"} else HTTPStatus.NOT_FOUND
             self._send_json(status, {"error": meta.get("mode"), "reason": meta.get("reason"), "media_playback": meta})
             return
 
@@ -277,7 +283,8 @@ class StudioWorkbenchHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.CONFLICT, {"error": "STALE_PLAYBACK_VERSION"})
             return
         live = vd.read(job / "job_manifest.json")
-        if (any(live.get(key)!=manifest.get(key) for key in ("state","review","freeze"))
+        if (vd.freeze_started(job, live, p0.load_state(job)) != frozen
+                or any(live.get(key)!=manifest.get(key) for key in ("state","review","freeze","freeze_delivery","approval"))
                 or not plan_path.is_file() or p0.sha256_json(vd.read(plan_path)) != plan_hash):
             self._send_json(HTTPStatus.CONFLICT, {"error":"STALE_PLAYBACK_VERSION"})
             return
@@ -563,8 +570,9 @@ class StudioWorkbenchHandler(BaseHTTPRequestHandler):
 
         if action == "verify-approval":
             try:
-                d = vd.Director(job)
-                res = d.verify_approval_candidate(body.get("approval", body), user_text=body.get("user_text"))
+                d = vd.Director(job, read_only=True)
+                res = d.verify_approval_candidate(body.get("approval", body), user_text=body.get("user_text"),
+                                                  verify_sealed_receipt_only=True)
                 self._send_json(HTTPStatus.OK, res)
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"eligible": False, "error": str(exc)})
