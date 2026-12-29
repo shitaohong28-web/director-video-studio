@@ -10,11 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-15-intel, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
-      DVS_SOURCE: 5235b18730e9d9cadf51d921efecd23fcd8fa9cb
+      DVS_SOURCE: a8522bfde5cb1e5df376d723eb13b6ee0b3c6dad
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'

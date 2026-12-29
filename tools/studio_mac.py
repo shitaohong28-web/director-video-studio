@@ -92,10 +92,10 @@ def _smoke():
     """Real synthetic trial on the Mac host. No model, download, GUI approval or FINAL."""
     mac._darwin()
     from studio_mac_guard import run
-    cached = mac.intel() and mac._static_dir(mac.site_path()).is_dir()
-    parent = permit._local(mac.site_path().parent, directory=True) if cached else None
+    # Every media operation shares the same heavy.lock, even in a temporary trial.
+    parent = mac.sites_root()
     with tempfile.TemporaryDirectory(prefix="Director Mac ", dir=parent) as tmp:
-        site = Path(tmp).resolve() if cached else Path(tmp).resolve() / "sites" / "trial"
+        site = Path(tmp).resolve()
         workspace = mac.workspace(site)
         result = demo(workspace)
         plan = mac.inspect_setup(site)

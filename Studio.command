@@ -10,7 +10,7 @@ entry="$PWD/tools/studio_mac.py"
 [ -f "$entry" ] || { echo "请先完整解压项目，然后重新打开 Studio.command。" >&2; exit 2; }
 mode="${1:-}"
 case "$mode" in
-  --demo|--check|--doctor|--self-test|--mac-smoke) probe='import sys; sys.exit(sys.version_info < (3,12))' ;;
+  --demo|--check|--self-test) probe='import sys; sys.exit(sys.version_info < (3,12))' ;;
   *) probe='import sys,tkinter; sys.exit(sys.version_info < (3,12))' ;;
 esac
 

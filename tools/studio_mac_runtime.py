@@ -110,6 +110,16 @@ def workspace(site):
     return agent._workspace(Path(site) / "agents", create=True)
 
 
+def sites_root():
+    """Only the common container is needed for a synthetic trial."""
+    site = site_path()
+    agent._workspace(site / "agents", create=False)
+    parent = site.parent
+    for path in [*reversed(parent.parents), parent]:
+        agent._directory(path, create=True)
+    return preview._local(parent, directory=True)
+
+
 def _darwin():
     if sys.platform != "darwin":
         raise ValueError("Mac 媒体配置只能在 macOS 上运行。")
@@ -223,10 +233,23 @@ def _get_model(site, *, source=None):
     return _model_digest(site)
 
 
+def _video_provider():
+    if intel():
+        try:
+            if find_tool("ffmpeg").parent != find_tool("ffprobe").parent:
+                return "intel"
+        except (OSError, ValueError):
+            return "intel"
+    return "brew"
+
+
 def inspect_setup(site, speech=False):
     """The installation plan is local metadata. Never execute the candidate tools here."""
     missing = []
+    provider = _video_provider()
     for name in ("ffmpeg", "ffprobe", "whisper-cli"):
+        if provider == "intel" and name in INTEL:
+            continue
         if name == "whisper-cli" and not speech:
             continue
         try:
@@ -236,19 +259,20 @@ def inspect_setup(site, speech=False):
             if formula not in missing:
                 missing.append(formula)
     static_bytes = 0
-    if intel() and "ffmpeg-full" in missing:
-        missing.remove("ffmpeg-full")
-        if not os.path.lexists(_static_dir(site)):
-            static_bytes = sum(row[0] for row in INTEL.values())
+    if provider == "intel" and not os.path.lexists(_static_dir(site)):
+        static_bytes = sum(row[0] for row in INTEL.values())
     model_bytes = packages()["model"]["size"] if speech and not model_path(site).is_file() else 0
     return {"formulas": missing, "brew_found": bool(brew_path()), "model_bytes": model_bytes,
-            "intel_bytes": static_bytes,
+            "intel_bytes": static_bytes, "video_provider": provider,
             "speech": speech, "sandbox_present": Path("/usr/bin/sandbox-exec").is_file()}
 
 
-def _manifest(site, speech):
+def _manifest(site, speech, provider=None):
     files = {}
-    static = _static_pair(_static_dir(site)) if intel() and os.path.lexists(_static_dir(site)) else {}
+    provider = provider or _video_provider()
+    if provider not in ("intel", "brew") or (provider == "intel" and not intel()):
+        raise ValueError("登记的工具与当前 Mac 架构不符。")
+    static = _static_pair(_static_dir(site)) if provider == "intel" else {}
     for name in ("ffmpeg", "ffprobe", "whisper-cli") if speech else ("ffmpeg", "ffprobe"):
         path = static.get(name) or find_tool(name)
         files[name] = {"path": str(path), "sha256": preview._sha(path)}
@@ -287,8 +311,11 @@ def verify(config, *, speech=False):
     data = agent._read(preview._local(runtime / "installed-tools.json"), 65536)
     manifest = agent._decode(data)
     has_speech = "model_sha256" in manifest
+    # An existing receipt always checks its original pair. New Homebrew installs
+    # can be chosen on the next explicit configuration, never during an edit.
+    provider = "intel" if manifest["files"]["ffmpeg"]["path"] == str(_static_dir(site) / "ffmpeg") else "brew"
     if (doc != _configuration(site, manifest) or data != _encoded(manifest)
-            or data != _encoded(_manifest(site, has_speech))):
+            or data != _encoded(_manifest(site, has_speech, provider))):
         raise ValueError("工具版本、配置或校验值已变化，请重新确认配置。")
     if speech and not has_speech:
         raise ValueError("请先启用本机语音识别。")
@@ -343,7 +370,7 @@ def install(site, plan, *, confirmed=False, model=None, offline=False):
         if offline and model is None and not model_path(site).is_file():
             raise ValueError("请提供离线模型文件。")
         _get_model(site, source=model)
-    manifest = _manifest(site, plan["speech"])
+    manifest = _manifest(site, plan["speech"], plan.get("video_provider"))
     from studio_mac_guard import doctor
     proof = doctor(site, manifest)
     if proof.get("status") != "PASS":

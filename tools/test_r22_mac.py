@@ -42,6 +42,35 @@ class MacCase(unittest.TestCase):
         self.fake = self.tmp / "brew"
         self.config = self.site / "preview.json"
 
+    def test_draft_reads_a_real_site_history_including_a_first_empty_scan(self):
+        foreign = self.tmp / "foreign.json"
+        with patch.dict(os.environ, {"VIDEO_DIRECTOR_WORK_INDEX": str(foreign)}):
+            index = guard._prepare_history(self.site)
+            initial = json.loads(index.read_bytes())
+            self.assertEqual(initial["works"], [])
+            self.assertTrue(initial["coverage"]["scan_completed"])
+            self.assertFalse(initial["coverage"]["media_decoded"])
+            job = self.site / "jobs" / "previous"
+            job.mkdir(parents=True)
+            (job / "STATE.json").write_text('{"status":"FINAL_MASTER","title":"Old work"}')
+            guard._prepare_history(self.site)
+            self.assertFalse(foreign.exists())
+        with patch.dict(os.environ, {"VIDEO_DIRECTOR_WORK_INDEX": str(index),
+                                     "VIDEO_DIRECTOR_INDEX_ONLY":"1"}):
+            from topic_guard import history
+            self.assertEqual([row["status"] for row in history()], ["COMPLETED"])
+            (job / "STATE.json").unlink()
+            guard._prepare_history(self.site)
+            self.assertEqual(len(history()), 1)
+
+    def test_invalid_job_metadata_does_not_enable_a_draft(self):
+        job = self.site / "jobs" / "previous"
+        job.mkdir(parents=True)
+        (job / "STATE.json").write_text("{")
+        with self.assertRaisesRegex(ValueError, "HISTORY_METADATA_UNREADABLE"):
+            guard._prepare_history(self.site)
+        self.assertFalse((self.site / "works_index.json").exists())
+
     def binaries(self):
         for name in ("ffmpeg", "ffprobe", "whisper-cli"):
             formula = mac.TOOLS[name][0]
@@ -139,11 +168,44 @@ class MacCase(unittest.TestCase):
             # Exercise the real POSIX execution mode on the Mac host.
             self.enterContext(patch.object(mac, "_executable", side_effect=lambda p: p.resolve(strict=True)))
         with patch.object(mac, "intel", return_value=True), patch.object(mac, "find_tool") as fn:
-            self.assertEqual(set(mac._manifest(self.site, False)["files"]), set(mac.INTEL))
+            self.assertEqual(set(mac._manifest(self.site, False, "intel")["files"]), set(mac.INTEL))
             (folder / "ffprobe").write_bytes(b"replacement")
             with self.assertRaises(ValueError):
-                mac._manifest(self.site, False)
+                mac._manifest(self.site, False, "intel")
             fn.assert_not_called()
+
+    def test_brew_pair_preferred_on_new_setup_despite_a_damaged_intel_cache(self):
+        paths = self.binaries()
+        mac._static_dir(self.site).mkdir()
+        with patch.object(mac, "intel", return_value=True), patch.object(mac, "_darwin"):
+            plan = mac.inspect_setup(self.site)
+            self.assertEqual((plan["video_provider"], plan["intel_bytes"]), ("brew", 0))
+            manifest = mac._manifest(self.site, False)
+            self.assertEqual(manifest["files"]["ffmpeg"]["path"], str(paths["ffmpeg"]))
+            mac._register(self.site, manifest)
+            self.assertEqual(mac.verify(self.config), manifest)
+            with self.assertRaises(ValueError):
+                mac._manifest(self.site, False, "intel")
+
+    def test_verifying_a_static_registration_never_picks_a_new_brew_pair(self):
+        self.binaries()
+        manifest = mac._manifest(self.site, False)
+        for key in mac.INTEL:
+            manifest["files"][key]["path"] = str(mac._static_dir(self.site) / key)
+        mac._register(self.site, manifest)
+        with patch.object(mac, "_darwin"), patch.object(mac, "intel", return_value=True), \
+             patch.object(mac, "_static_pair", side_effect=ValueError("damaged")) as pinned:
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                mac.verify(self.config)
+            pinned.assert_called_once_with(mac._static_dir(self.site))
+
+    def test_smoke_location_shares_heavy_lock_without_touching_the_current_site(self):
+        location = self.tmp / "another Mac" / "sites" / "workspace"
+        with patch.object(mac, "site_path", return_value=location):
+            parent = mac.sites_root()
+            self.assertTrue(parent.is_dir())
+            self.assertEqual((parent / "synthetic").parent.parent, location.parent.parent)
+            self.assertFalse(location.exists())
 
     def test_incomplete_download_preserves_existing_configuration(self):
         self.config.write_bytes(b"previous")
@@ -311,6 +373,10 @@ class MacCase(unittest.TestCase):
         self.assertEqual(len(re.findall(rb"digest='[0-9a-f]{64}'", script)), 1)
         self.assertNotIn(b"sudo ", script)
         self.assertNotIn(b"xattr ", script)
+        text_only = script.split(b") probe='import sys;", 1)[0]
+        self.assertIn(b"--self-test", text_only)
+        self.assertNotIn(b"--doctor", text_only)
+        self.assertNotIn(b"--mac-smoke", text_only)
 
 
 class Isolation(unittest.TestCase):

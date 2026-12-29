@@ -49,7 +49,7 @@ _BASIC = """(version 1)
 """
 
 
-def profile(output, binaries, *, source=None, model=None):
+def profile(output, binaries, *, source=None, model=None, history=None):
     """Paths are literal -D parameters, including quotes, newlines and parentheses."""
     args, lines = [], [_BASIC]
     def rule(cap, selector, p):
@@ -74,7 +74,7 @@ def profile(output, binaries, *, source=None, model=None):
         executables.add(framework)
     for exe in sorted(executables, key=str):
         rule("allow file-read* file-map-executable process-exec", "literal", exe)
-    for p in (source, model):
+    for p in (source, model, history):
         if p is not None:
             rule("allow file-read*", "literal", p)
     rule("allow file-read* file-write*", "subpath", output)
@@ -218,6 +218,28 @@ def _run(cmd, env, output, timeout):
     return p.returncode, out, err
 
 
+def _prepare_history(site):
+    """Refresh only the verified site's registered jobs, never the new draft or another profile."""
+    import studio_agent_preview as preview
+    director = str(CODE / "modules/video-director-agent")
+    if director not in sys.path:
+        sys.path.insert(0, director)
+    from topic_guard import history
+    from work_index import save_index
+    jobs = site / "jobs"
+    target = site / "works_index.json"
+    if jobs.is_symlink() or target.is_symlink():
+        raise ValueError("MAC_HISTORY_INVALID")
+    roots = [preview._local(jobs, directory=True)] if jobs.exists() else []
+    if target.exists():
+        preview._local(target)
+    records = history(roots=roots, include_index=False)
+    save_index(records, {"roots": list(map(str, roots)), "legacy_outputs": 0,
+                         "scan_completed": True, "media_decoded": False,
+                         "missing_files_do_not_erase_completion": True}, target=target)
+    return target
+
+
 def run(site, manifest, output, component, args=(), source=None, timeout=180):
     from studio_mac_runtime import _darwin
     _darwin()
@@ -254,10 +276,13 @@ def run(site, manifest, output, component, args=(), source=None, timeout=180):
         env.update(VIDEO_WHISPER_MODEL=str(model), VIDEO_WHISPER_CLI=str(paths["whisper-cli"]),
                    VIDEO_MAC_CLI_HASH=manifest["files"]["whisper-cli"]["sha256"],
                    VIDEO_ASR_TIMEOUT=str(min(1740, timeout)), VIDEO_WHISPER_THREADS="2")
-    sb = profile(output, paths.values(), source=source, model=model)
+    history = site / "works_index.json" if component == "interview-draft" else None
+    sb = profile(output, paths.values(), source=source, model=model, history=history)
     receipt = {"mode": MAC_MODE, "component": component, "status": "FAIL", "acl_cleanup": "NO_GRANTS",
                "profile_sha256": hashlib.sha256(json.dumps(sb).encode()).hexdigest()}
     with _serial(site), tempfile.NamedTemporaryFile(dir=site, prefix="deny-") as canary:
+        if history is not None:
+            env["VIDEO_DIRECTOR_WORK_INDEX"] = str(_prepare_history(site))
         env["DIRECTOR_DENY_PROBE"] = canary.name
         cmd = [*sb, str(_PYTHON), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()), component, *args]
         try:
