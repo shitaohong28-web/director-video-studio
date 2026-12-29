@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15-intel]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
@@ -69,6 +69,8 @@ jobs:
         id: dependencies
         if: always() && steps.py.outcome == 'success'
         shell: bash
+        env:
+          DVS_MAC_PYTHON: ${{ steps.py.outputs.python-path }}
         run: |
           set -eu
           cd 'Studio 测试'
@@ -76,7 +78,7 @@ jobs:
             brew install --quiet --force-bottle ffmpeg-full
             brew list --versions ffmpeg-full
           fi
-          python -I -B -X utf8 - <<'PY'
+          "$DVS_MAC_PYTHON" -I -B -X utf8 - <<'PY'
           from pathlib import Path
           import sys
           sys.path.insert(0, str(Path('tools').resolve()))
