@@ -71,21 +71,21 @@ if ($Portable) {
         & $env:VIDEO_DIRECTOR_PYTHON -B -E -s -X utf8 $Connect --workspace $Layout.workspace @ConnectArgs
         exit $LASTEXITCODE
     }
-    if ($ForwardArgs[0] -in @('agent','dispatch','check-agents')) {
+    if ($ForwardArgs[0] -in @('agent','dispatch','serve-functions','check-agents')) {
         $Kind = $ForwardArgs[0]
         $ForwardArgs = @($ForwardArgs | Select-Object -Skip 1)
         $Tool = Join-Path $PSScriptRoot 'tools\studio_agent.py'
-        if ($Kind -eq 'dispatch' -or $Kind -eq 'check-agents') {
+        if ($Kind -in @('dispatch','serve-functions','check-agents')) {
             $Tool = Join-Path $PSScriptRoot 'tools\studio_clients.py'
             if ($Kind -eq 'check-agents') {
                 if ($ForwardArgs -match '^--w|^--portable') { throw 'Portable workspace and mode are fixed.' }
                 $ForwardArgs = @('check') + $ForwardArgs
             } else {
-                if ($ForwardArgs.Count) { throw 'The function adapter accepts a local request on stdin.' }
-                $ForwardArgs = @('dispatch')
+                if ($ForwardArgs.Count) { throw 'The function adapter accepts requests on stdin only.' }
+                $ForwardArgs = @($Kind)
             }
         }
-        if ($ForwardArgs.Count -gt 0 -and $ForwardArgs[0] -in @('call','serve','permit','dispatch','check')) {
+        if ($ForwardArgs.Count -gt 0 -and $ForwardArgs[0] -in @('call','serve','permit','dispatch','serve-functions','check')) {
             $ForwardArgs += @('--workspace',$Layout.workspace)
         }
         if ($Kind -eq 'check-agents') { $ForwardArgs += '--portable' }

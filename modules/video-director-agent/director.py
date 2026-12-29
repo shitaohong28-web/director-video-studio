@@ -51,6 +51,14 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def freeze_started(job, manifest, state):
+    """Snapshot, Range and human actions must agree on partially frozen jobs."""
+    return bool(manifest.get("state") == "FINALIZED" or manifest.get("freeze")
+                or "freeze_delivery" in manifest or (job / FREEZE_INTENT).exists()
+                or isinstance(state, dict) and (state.get("final_master_frozen")
+                                                or state.get("status") == "FINAL_MASTER"))
+
+
 def manifest_io(path, operation):
     """Bridge brief Windows share conflicts while replacing the Job manifest."""
     if os.name != 'nt' or path.name != 'job_manifest.json':
@@ -133,13 +141,14 @@ class AsrRecoveryBlocked(DirectorError):
 
 
 class Director:
-    def __init__(self, job):
+    def __init__(self, job, *, read_only=False):
         self.job = job
         manifest = job / "job_manifest.json"
         self.m = manifest_io(manifest, lambda: read(manifest))
         if self.m.get("schema_version") != 1 or self.m.get("state") not in STATES:
             raise DirectorError("Job Manifest 版本或状态非法")
-        if "intake" not in self.m["stages"]:
+        if (not read_only and self.m["state"] != "FINALIZED" and "intake" not in self.m["stages"]
+                and not p0.load_state(job).get("final_master_frozen")):
             self.m["stages"]["intake"]={"input":{"url":self.m["source_url"]},"outputs":[str(job/"job_manifest.json")],
                 "status":"DONE","error":None,"evidence":[self.m["identity"]],"dependencies":[],"cache_key":digest({"url":self.m["source_url"]}),
                 "checkpoint":"existing_job_intake_restored","result":{"job":str(job)},"attempts":0}
@@ -467,6 +476,9 @@ class Director:
             raise DirectorError("本地媒体不存在")
         if rights.get("editable") is not True or not rights.get("basis"):
             raise DirectorError("许可必须明确 editable=true 与 basis")
+        from studio_pipeline import production_rights
+        if not self.is_local_test() and not production_rights(rights):
+            raise DirectorError("PRODUCTION_RIGHTS_REQUIRED: invalid or trial-only source permission")
         if self.is_local_test() and (rights.get("scope") != "isolated_test"
                 or self.m["source_url"] != "local://sha256/" + filehash(media)):
             raise DirectorError("LOCAL_TEST_SOURCE_MISMATCH")
@@ -1602,15 +1614,18 @@ class Director:
             if self.is_local_test():
                 raise DirectorError("ISOLATED_TEST_NO_FINAL")
             if self.m["state"] == "FINALIZED":
-                if self.m["freeze"].get("transaction_id") or (self.job/FREEZE_INTENT).exists():
-                    _, receipt = self._frozen_receipt(self.m["approval"])
-                    if self.m["freeze"] != receipt or filehash(self.job/FREEZE_RECEIPT) != self._receipt_sha256(receipt):
-                        raise DirectorError("FINAL_FREEZE_BLOCKED: committed receipt changed")
-                    if self.m.get("freeze_delivery"):
-                        pending=self._freeze_delivery_pending()
-                        if not self._freeze_delivery_committed() or pending is not None and pending.exists():
-                            with self.human_candidate_scope(Operation.CANDIDATE_FREEZE, self.m["approval"], frozen=True):
-                                self.delivery()
+                if (self.m.get("freeze") or {}).get("transaction_id") or (self.job/FREEZE_INTENT).exists():
+                    self._verify_committed_receipt()
+                    if not isinstance(self.m.get("freeze_delivery"), dict):
+                        raise DirectorError("FINAL_DELIVERY_BLOCKED: missing report journal")
+                    pending=self._freeze_delivery_pending()
+                    if not self._freeze_delivery_committed() or pending is not None and pending.exists():
+                        with self.human_candidate_scope(Operation.CANDIDATE_FREEZE, self.m["approval"], frozen=True):
+                            self.delivery()
+                else:
+                    # No transaction exists for legacy jobs. Verify both masters
+                    # and their plan bindings instead of replaying a status label.
+                    self._require_frozen_replay()
                 return self.m["freeze"]
             if self.m.get("operator_hold", {}).get("active"):
                 self.mutable()
@@ -1702,6 +1717,59 @@ class Director:
     def _receipt_sha256(receipt):
         return revision_tx.digest_bytes(revision_tx.json_text(receipt).replace("\n",os.linesep).encode("utf-8"))
 
+    def _verify_committed_receipt(self):
+        _, receipt = self._frozen_receipt(self.m["approval"])
+        path = revision_tx.require_local(self.job.resolve(), FREEZE_RECEIPT)
+        if (self.m["freeze"] != receipt or not path.is_file()
+                or filehash(path) != self._receipt_sha256(receipt)):
+            raise DirectorError("FINAL_FREEZE_BLOCKED: committed receipt missing or changed")
+
+    def _require_frozen_replay(self):
+        """A historical state label cannot stand in for the current files."""
+        try:
+            self._verify_frozen_delivery(p0.load_state(self.job), self.m.get("review"),
+                                         digest(read(self.job / p0.PLAN_NAME)))
+        except DirectorError:
+            raise
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+            raise DirectorError("FINAL_FREEZE_BLOCKED: incomplete replay evidence") from exc
+
+    def _verify_frozen_delivery(self, state, review, plan_hash):
+        """Inspect the existing freeze only. Recovery and writes belong exclusively to finalize()."""
+        if (self.m["state"] != "FINALIZED" or self.is_local_test() or self.m.get("test_only")
+                or not isinstance(state, dict) or not isinstance(review, dict)
+                or not self._bound_review_path(review, plan_hash)):
+            raise DirectorError("FINAL_FREEZE_BLOCKED: missing frozen candidate or invalid scope")
+        job = self.job.resolve()
+        freeze = self.m.get("freeze")
+        final = revision_tx.require_local(job, "FINAL_MASTER.mp4")
+        if (not isinstance(freeze, dict) or not isinstance(freeze.get("path"), str)
+                or (job / freeze["path"]).resolve() != final or not final.is_file()
+                or freeze.get("sha256") != review["sha256"]
+                or freeze.get("plan_hash") != plan_hash or state.get("final_master_frozen") is not True
+                or state.get("status") != "FINAL_MASTER" or state.get("dirty_scopes") != []
+                or state.get("final_master_hash") != review["sha256"] or state.get("final_plan_hash") != plan_hash
+                or (job / state["artifacts"]["final_master"]).resolve() != final):
+            raise DirectorError("FINAL_FREEZE_BLOCKED: FINAL_MASTER, Plan or frozen state does not match")
+        if ("transaction_id" in freeze or "final_freeze_transaction_id" in state
+                or "freeze_delivery" in self.m or (job / FREEZE_INTENT).exists()):
+            self._verify_committed_receipt()
+            if not isinstance(self.m.get("freeze_delivery"), dict):
+                raise DirectorError("FINAL_DELIVERY_BLOCKED: missing report journal")
+            pending = self._freeze_delivery_pending()
+            if not self._freeze_delivery_committed() or (pending is not None and pending.exists()):
+                raise DirectorError("FINAL_DELIVERY_BLOCKED: report commit pending")
+        else:
+            # Pre-transaction Jobs had no intent or journal. Require the original
+            # byte-identical master plus both independent bindings in P0 and Director.
+            if (filehash(job / revision_tx.MEDIA) != review["sha256"] or filehash(final) != review["sha256"]
+                    or freeze.get("review_sha256", review["sha256"]) != review["sha256"]
+                    or freeze.get("byte_identical", True) is not True):
+                raise DirectorError("FINAL_FREEZE_BLOCKED: legacy master changed")
+            legacy_path = revision_tx.require_local(job, FREEZE_RECEIPT)
+            if legacy_path.exists() and read(legacy_path) != freeze:
+                raise DirectorError("FINAL_FREEZE_BLOCKED: legacy receipt changed")
+
     def _commit_freeze_receipt(self, approved, intent, receipt):
         if self._frozen_receipt(approved) != (intent,receipt):
             raise DirectorError("FINAL_FREEZE_BLOCKED: frozen proof changed before receipt commit")
@@ -1721,12 +1789,16 @@ class Director:
         # A resumed run can complete this report without another P0 transition.
         previous_state = self.m["state"]
         self.m["state"] = "FINALIZED"
+        index = revision_tx.require_local(self.job.resolve(), "delivery_manifest.json")
         self.m["freeze_delivery"] = {
             "transaction_id": receipt["transaction_id"],
             "staging_name": f".delivery-{receipt['transaction_id']}.pending",
             "freeze_receipt_sha256": self._receipt_sha256(receipt),
             "previous_sha256": filehash(output) if output.is_file() else None,
-            "report_sha256": revision_tx.digest_bytes(self._delivery_bytes()),
+            "report_format": 3,
+            "report_sha256": revision_tx.digest_bytes(self._delivery_bytes(freeze_format=3)),
+            "previous_index_sha256": filehash(index) if index.is_file() else None,
+            "index_sha256": self._receipt_sha256(self._frozen_index()),
         }
         self.event("state", previous=previous_state, current="FINALIZED",
                    reason="人工批准、最终 QA、byte-identical SHA256 Freeze 完成")
@@ -1833,11 +1905,17 @@ class Director:
     def _certify_delivery_candidate(self, candidate):
         # The local review packet seals the actual chunk manifest bytes.
         # Reporting must not refresh updated_at or rewrite certifications.
-        if self.is_local_test():
-            return chunks.require_project_certification(self.job, candidate=candidate, read_only=True)
-        return self.certify_current_candidate(candidate)
+        return self.require_candidate_certification(candidate, read_only=True)
 
-    def _delivery_bytes(self):
+    def _delivery_bytes(self, *, freeze_format=None):
+        # Only the commit/recovery path may reconstruct a historical journal.
+        # A fresh read never reissues the old approval sentence.
+        if self.m["state"] == "FINALIZED" and freeze_format is None:
+            try:
+                self._verify_frozen_delivery(p0.load_state(self.job), self.m.get("review"),
+                                             digest(read(self.job / p0.PLAN_NAME)))
+            except (KeyError, ValueError, AttributeError, TypeError, OSError, RuntimeError) as exc:
+                return f"# AI Video Director\n\n交付状态: NOT_READY (FINAL_FREEZE_BLOCKED: {exc})\n".encode("utf-8")
         lines = [
             "# AI Video Director",
             "",
@@ -1911,7 +1989,7 @@ class Director:
                     f"具体版本：{token}",
                     "隔离试剪仅供看听，禁止生成 FINAL。" if self.is_local_test() else
                     f"完整观看并确认后，用户批准原话：我已完整观看 {token}，批准生成 FINAL"
-                    if self.m["state"] == "FINALIZED" else "候选身份只用于定位本版。",
+                    if freeze_format == 1 else "候选身份只用于定位本版。",
                 ])
         elif review_stale:
             lines.extend([
@@ -1950,15 +2028,15 @@ class Director:
                                "APPROVED" if approved.get("origin") == "human_user" and approved.get("decision") == "approve"
                                else "PENDING_HUMAN_APPROVAL")
         else:
-            audit, route, ready = self._delivery_panel(plan_hash, review_rec, state_doc, qa_doc, auto_qa, certified)
+            audit, route, ready, blockers = self._delivery_panel(plan_hash, review_rec, state_doc, qa_doc, auto_qa, certified)
             tech_status, dirty_scopes = audit["status"], audit["dirty_scopes"]
             qa_blockers = audit["blockers"]
             failed_or_pending = [f"{k}={v}" for k, v in sorted(audit["failed_or_pending"].items())]
             approval_status = self._approval_status(review_rec, plan_hash, ready)
-            if ready and not self.is_local_test():
+            if ready and not self.is_local_test() and not self.m.get("approval"):
                 lines.append(f"完整观看并确认后，用户批准原话：我已完整观看 {token}，批准生成 FINAL")
-            elif review_rec and not ready:
-                lines.append(f"当前交付不可批准。审查状态 {route}。")
+            elif review_rec and approval_status != "APPROVED":
+                lines.append(f"当前交付不可批准。审查状态 {route}。阻断项 {blockers}。")
         research_res = ((self.m.get("stages") or {}).get("research") or {}).get("result") or {}
         text_understood = research_res.get("full_transcript_understood")
         audio_heard = research_res.get("full_audio_heard")
@@ -2045,7 +2123,7 @@ class Director:
             for pt in watch_points:
                 lines.append(f"- {pt}")
 
-        if self.m.get("freeze"):
+        if self.m["state"] == "FINALIZED" and self.m.get("freeze"):
             lines.extend([
                 "",
                 f"FINAL_MASTER: {self.m['freeze']['path']}",
@@ -2059,10 +2137,19 @@ class Director:
         return ("\n".join(lines) + "\n").replace("\n", os.linesep).encode("utf-8")
 
     def _delivery_panel(self, plan_hash, record, state, delta, auto, certified, *, sealed_only=False):
-        from studio_pipeline import candidate_qa, review_status, HUMAN_ROUTES
+        from studio_pipeline import candidate_qa, review_status, HUMAN_ROUTES, verify_final_source
         audit = candidate_qa(self, plan_hash, record, state, delta, auto)
+        if self.m.get("state") == "FINALIZED":
+            return audit, "NOT_REVALIDATED", False, []
+        blockers = []
+        if (self.m.get("operator_hold") or {}).get("active"):
+            blockers.append("OPERATOR_HOLD")
+        if self.m.get("test_only"):
+            blockers.append("TEST_ONLY_NO_FINAL")
+        if freeze_started(self.job, self.m, state):
+            blockers.append("FINAL_FREEZE_IN_PROGRESS")
         if sealed_only:
-            return audit, "NOT_REVALIDATED", False
+            return audit, "NOT_REVALIDATED", False, blockers + ["LIVE_REVALIDATION_REQUIRED"]
         if record and not certified:
             audit["status"] = "FAIL_OR_PENDING"
             audit["blockers"].append("CANDIDATE_CERTIFICATION_MISSING")
@@ -2070,9 +2157,15 @@ class Director:
         if route == "TECHNICAL_BLOCKED" and route not in audit["blockers"]:
             audit["status"] = "FAIL_OR_PENDING"
             audit["blockers"].append(route)
-        ready = (self.m["state"] == "WAITING_HUMAN_REVIEW" and certified
-                 and audit["status"] == "PASS" and route in HUMAN_ROUTES)
-        return audit, route, ready
+        if (self.m["state"] != "WAITING_HUMAN_REVIEW" or not certified
+                or audit["status"] != "PASS" or route not in HUMAN_ROUTES):
+            blockers.append("REVIEW_GATE_NOT_READY")
+        if not blockers and not self.is_local_test():
+            try:
+                verify_final_source(self)
+            except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError) as exc:
+                blockers.append("PRODUCTION_SOURCE_BLOCKED: " + str(exc))
+        return audit, route, not blockers, blockers
 
     def _approval_status(self, review, plan_hash, verified):
         if self.is_local_test():
@@ -2121,59 +2214,68 @@ class Director:
         certified = False
         cert_status = "NOT_AVAILABLE"
         cert_error = None
-        if review_stale:
+        if self.m["state"] == "FINALIZED":
+            try:
+                self._verify_frozen_delivery(state_doc, review_info, plan_hash)
+                certified, cert_status = True, "FINALIZED"
+            except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError) as exc:
+                cert_status = "BLOCKED"
+                cert_error = "FINAL_FREEZE_BLOCKED: " + str(exc).removeprefix("FINAL_FREEZE_BLOCKED: ")
+                review_info = None
+        elif review_stale:
             cert_status = "STALE_PLAN_MISMATCH"
             cert_error = "候选身份不完整或计划版本不匹配"
             review_info = None
         elif review_info:
-            if self.m["state"] == "FINALIZED":
-                certified = filehash(candidate) == review_info["sha256"]
-                cert_status = "FINALIZED" if certified else "REVIEW_IDENTITY_MISMATCH"
-            else:
-                try:
-                    if filehash(candidate) != review_info["sha256"]:
-                        raise DirectorError("REVIEW_IDENTITY_MISMATCH")
-                    if verify_sealed_receipt_only:
-                        # This path may run outside the media sandbox. Never launch
-                        # a probe here or treat a saved receipt as current P0.
-                        receipt_path = self.job / "qa/p0-candidate-certification.json"
-                        if receipt_path.resolve() != self.job.resolve() / "qa/p0-candidate-certification.json":
-                            raise DirectorError("P0_RECEIPT_PATH_MISMATCH")
-                        receipt = read(receipt_path)
-                        key = receipt.get("key") or {}
-                        if (receipt.get("status") != "PASS" or key.get("output_sha256") != review_info["sha256"]
-                                or (key.get("binding") or {}).get("plan_hash") != plan_hash
-                                or not isinstance(state_doc, dict) or state_doc.get("dirty_scopes") != []):
-                            raise DirectorError("P0_RECEIPT_OR_STATE_MISMATCH")
-                        cert_status = "SEALED_BYTES_ONLY"
-                    else:
-                        res = self._certify_delivery_candidate(candidate)
-                        certified = res.get("status") == "PASS"
-                        cert_status = "CERTIFIED" if certified else str(res.get("status", "UNKNOWN"))
-                except Exception as exc:
-                    # Playback can verify file and plan independently. A historical
-                    # receipt cannot override a failed live dependency check.
-                    cert_status = "BLOCKED"
-                    cert_error = str(exc)
+            try:
+                if filehash(candidate) != review_info["sha256"]:
+                    raise DirectorError("REVIEW_IDENTITY_MISMATCH")
+                if verify_sealed_receipt_only:
+                    # This path may run outside the media sandbox. Never launch
+                    # a probe here or treat a saved receipt as current P0.
+                    receipt_path = self.job / "qa/p0-candidate-certification.json"
+                    if receipt_path.resolve() != self.job.resolve() / "qa/p0-candidate-certification.json":
+                        raise DirectorError("P0_RECEIPT_PATH_MISMATCH")
+                    receipt = read(receipt_path)
+                    key = receipt.get("key") or {}
+                    if (receipt.get("status") != "PASS" or key.get("output_sha256") != review_info["sha256"]
+                            or (key.get("binding") or {}).get("plan_hash") != plan_hash
+                            or not isinstance(state_doc, dict) or state_doc.get("dirty_scopes") != []):
+                        raise DirectorError("P0_RECEIPT_OR_STATE_MISMATCH")
+                    cert_status = "SEALED_BYTES_ONLY"
+                else:
+                    res = self._certify_delivery_candidate(candidate)
+                    certified = res.get("status") == "PASS"
+                    cert_status = "CERTIFIED" if certified else str(res.get("status", "UNKNOWN"))
+            except Exception as exc:
+                # Playback can verify file and plan independently. A historical
+                # receipt cannot override a failed live dependency check.
+                cert_status = "BLOCKED"
+                cert_error = str(exc)
 
         candidate_token = None
         approval_phrases = []
-        if certified and review_info and plan_hash:
-            candidate_token = f"REVIEW-{review_info['sha256'][:12]}-{plan_hash[:12]}"
-            approval_phrases = [] if self.is_local_test() else [
-                f"我已完整观看 {candidate_token}，批准生成 FINAL",
-                f"I watched all of {candidate_token} and approve FINAL",
-            ]
-
-        audit, route, ready = self._delivery_panel(plan_hash, review_info, state_doc, qa_doc, auto_qa, certified,
-                                                   sealed_only=cert_status == "SEALED_BYTES_ONLY")
-        if not ready:
-            approval_phrases = []
+        audit, route, ready, delivery_blockers = self._delivery_panel(
+            plan_hash, review_info, state_doc, qa_doc, auto_qa, certified,
+            sealed_only=verify_sealed_receipt_only and cert_status == "SEALED_BYTES_ONLY")
+        if cert_error:
+            delivery_blockers.append(cert_error)
         research_res = ((self.m.get("stages") or {}).get("research") or {}).get("result") or {}
         ind = self.m.get("independent_review") or {}
         approval = self.m.get("approval")
         approval_status = self._approval_status(review_info, plan_hash, ready or
                                                 (certified and self.m["state"] == "FINALIZED"))
+
+        if ready and not self.is_local_test():
+            if not approval:
+                candidate_token = f"REVIEW-{review_info['sha256'][:12]}-{plan_hash[:12]}"
+                approval_phrases = [
+                    f"我已完整观看 {candidate_token}，批准生成 FINAL",
+                    f"I watched all of {candidate_token} and approve FINAL",
+                ]
+            elif approval_status != "APPROVED":
+                delivery_blockers.append("EXISTING_APPROVAL_REVALIDATION_REQUIRED")
+                ready = False
 
         subtitle_audit = None
         if isinstance(plan_doc, dict):
@@ -2239,8 +2341,10 @@ class Director:
                     stale_delivery_detected = True
             except Exception:
                 stale_delivery_detected = True
-        if self.m["state"] == "FINALIZED":
+        if self.m["state"] == "FINALIZED" and certified:
             delivery_status = "FINALIZED"
+        elif ready and approval_status == "APPROVED":
+            delivery_status = "APPROVED"
         elif ready:
             delivery_status = "READY_FOR_HUMAN_REVIEW"
         else:
@@ -2252,6 +2356,7 @@ class Director:
             "state": self.m["state"],
             "source_url": self.m["source_url"],
             "delivery_status": delivery_status,
+            "delivery_blockers": delivery_blockers,
             "stale_delivery_detected": stale_delivery_detected,
             "plan_revision": int(plan_doc.get("patch_revision", 0)) if isinstance(plan_doc, dict) else None,
             "plan_hash": plan_hash,
@@ -2285,27 +2390,39 @@ class Director:
             "deleted_segments": deleted_segments,
             "broll_entities": broll_entities,
             "recent_patches": recent_patches,
-            "freeze": copy.deepcopy(self.m.get("freeze")) if self.m.get("freeze") else None,
+            "freeze": copy.deepcopy(self.m.get("freeze")) if delivery_status == "FINALIZED" else None,
             "next_action": copy.deepcopy(self.m.get("next_action")),
             "test_only": bool(self.m.get("test_only")),
         }
 
-    def verify_approval_candidate(self, approval, user_text=None):
+    def verify_approval_candidate(self, approval, user_text=None, *, verify_sealed_receipt_only=False):
         """只读预检人工批准负载与用户原话是否严格匹配当前候选版本，绝不修改状态或代替批准。"""
         checks = {}
         blockers = []
         if self.is_local_test():
             blockers.append("ISOLATED_TEST_NO_FINAL")
+        if self.m.get("approval"):
+            blockers.append("APPROVAL_ALREADY_RECORDED")
+        if (self.m.get("operator_hold") or {}).get("active"):
+            blockers.append("OPERATOR_HOLD")
+        if self.m.get("test_only"):
+            blockers.append("TEST_ONLY_NO_FINAL")
+        if verify_sealed_receipt_only:
+            blockers.append("LIVE_REVALIDATION_REQUIRED")
         if not isinstance(approval, dict):
-            return {"eligible": False, "blockers": ["APPROVAL_NOT_OBJECT"], "checks": checks}
+            return {"eligible": False, "blockers": blockers + ["APPROVAL_NOT_OBJECT"], "checks": checks,
+                    "candidate_token": None, "expected_statements": [], "read_only": True}
 
         checks["state_waiting_human"] = self.m.get("state") == "WAITING_HUMAN_REVIEW"
         if not checks["state_waiting_human"]:
             blockers.append(f"STATE_NOT_WAITING_HUMAN_REVIEW:{self.m.get('state')}")
 
-        review = self.m.get("review") or {}
+        review = self.m["review"] if isinstance(self.m.get("review"), dict) else {}
         plan_path = self.job / p0.PLAN_NAME
-        plan_hash = digest(read(plan_path)) if plan_path.is_file() else None
+        try:
+            plan_hash = digest(read(plan_path)) if plan_path.is_file() else None
+        except (OSError, ValueError):
+            plan_hash = None
         review_sha = review.get("sha256")
         checks["review_hash_matches"] = bool(review_sha) and approval.get("review_sha256") == review_sha
         checks["plan_hash_matches"] = bool(plan_hash) and approval.get("plan_hash") == plan_hash
@@ -2315,7 +2432,10 @@ class Director:
             blockers.append("PLAN_HASH_MISMATCH")
 
         media_path = self._bound_review_path(review, plan_hash)
-        checks["media_bytes_intact"] = media_path is not None and filehash(media_path) == review_sha
+        try:
+            checks["media_bytes_intact"] = media_path is not None and filehash(media_path) == review_sha
+        except OSError:
+            checks["media_bytes_intact"] = False
         if not checks["media_bytes_intact"]:
             blockers.append("REVIEW_MEDIA_MISSING_OR_CHANGED")
 
@@ -2345,40 +2465,90 @@ class Director:
             if not checks["user_text_exact_match"]:
                 blockers.append("USER_MESSAGE_MISMATCH_OR_QUOTED_NEGATED")
 
-        state_doc = p0.load_state(self.job)
-        checks["dirty_scopes_clear"] = not bool(state_doc.get("dirty_scopes"))
-        if not checks["dirty_scopes_clear"]:
-            blockers.append("DIRTY_SCOPES_OPEN:" + ",".join(state_doc.get("dirty_scopes", [])))
+        try:
+            state_doc = p0.load_state(self.job)
+            checks["dirty_scopes_clear"] = state_doc.get("dirty_scopes") == []
+            if not checks["dirty_scopes_clear"]:
+                blockers.append("DIRTY_SCOPES_OPEN:" + ",".join(state_doc.get("dirty_scopes", [])))
+        except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+            blockers.append("INVALID_P0_STATE")
 
         if not blockers:
-            from studio_pipeline import candidate_qa, review_status, HUMAN_ROUTES
+            from studio_pipeline import HUMAN_ROUTES
             try:
                 delta, auto = self.job / p0.QA_NAME, self.job / "qa/automated.json"
-                qa = candidate_qa(self, plan_hash, review, state_doc,
-                                  read(delta) if delta.is_file() else None, read(auto))
+                qa, route, ready, gate_blockers = self._delivery_panel(
+                    plan_hash, review, state_doc, read(delta) if delta.is_file() else None, read(auto), True)
                 checks["current_qa"] = qa["status"] == "PASS"
-                checks["human_route"] = review_status(self) in HUMAN_ROUTES
-            except (OSError, ValueError, RuntimeError):
-                checks["current_qa"] = False
-            if not checks["current_qa"] or not checks.get("human_route"):
-                blockers.append("REVIEW_GATE_NOT_READY")
+                checks["human_route"] = route in HUMAN_ROUTES
+                blockers.extend(gate_blockers)
+                if ready:
+                    # Only an isolated Director may perform a live dependency check.
+                    # A workbench verification always stops before this call.
+                    require_local_media_isolation()
+                    cert = self.require_candidate_certification(media_path, read_only=True)
+                    checks["current_certification"] = cert.get("status") == "PASS"
+                    if not checks["current_certification"]:
+                        blockers.append("CANDIDATE_CERTIFICATION_MISSING")
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+                blockers.append("REVIEW_GATE_NOT_READY: " + str(exc))
 
         return {
             "eligible": not blockers,
-            "candidate_token": token,
-            "expected_statements": sorted(expected_statements),
+            "candidate_token": None if blockers else token,
+            "expected_statements": [] if blockers else sorted(expected_statements),
             "checks": checks,
             "blockers": blockers,
             "read_only": True,
         }
 
+    def _freeze_report_bytes(self):
+        version = self.m["freeze_delivery"].get("report_format", 1)
+        if type(version) is not int or version not in (1, 2, 3):
+            raise DirectorError("FINAL_DELIVERY_BLOCKED: unknown report format")
+        return self._delivery_bytes(freeze_format=version)
+
+    def _frozen_index(self):
+        """Stable on-disk locator only. Approval and availability are rechecked live."""
+        receipt = self.m["freeze"]
+        test = bool(self.m.get("test_only"))
+        return {
+            "schema_version":1, "kind":"FROZEN_DELIVERY_INDEX", "job_id":self.m["job_id"],
+            "state":"FINALIZED", "delivery_status":"NOT_READY" if test else "FINALIZED",
+            "plan_hash":receipt["plan_hash"], "plan_revision":receipt["patch_revision"],
+            "test_only":test, "isolated_test":self.is_local_test(),
+            "review":self.m.get("review"), "freeze":None if test else receipt,
+            "transaction_id":receipt["transaction_id"], "requires_live_verification":True,
+            "candidate_token":None, "exact_approval_phrases":[], "next_action":None,
+        }
+
+    def _freeze_index_committed(self):
+        journal = self.m["freeze_delivery"]
+        if journal.get("report_format", 1) < 3:
+            if "index_sha256" in journal or "previous_index_sha256" in journal:
+                raise DirectorError("FINAL_DELIVERY_BLOCKED: conflicting index version")
+            return True
+        index = revision_tx.require_local(self.job.resolve(), "delivery_manifest.json")
+        expected = self._receipt_sha256(self._frozen_index())
+        if journal.get("index_sha256") != expected or "previous_index_sha256" not in journal:
+            raise DirectorError("FINAL_DELIVERY_BLOCKED: index transaction mismatch")
+        current = filehash(index) if index.is_file() else None
+        if current == expected:
+            return True
+        if current != journal["previous_index_sha256"]:
+            raise DirectorError("FINAL_DELIVERY_BLOCKED: existing index bytes conflict")
+        return False
+
     def _freeze_delivery_committed(self):
+        return self._freeze_report_committed() and self._freeze_index_committed()
+
+    def _freeze_report_committed(self):
         output = revision_tx.require_local(self.job.resolve(), "delivery_report.md")
         journal = self.m["freeze_delivery"]
         receipt = self.m["freeze"]
         if (journal["transaction_id"] != receipt["transaction_id"]
                 or journal["freeze_receipt_sha256"] != self._receipt_sha256(receipt)
-                or journal["report_sha256"] != revision_tx.digest_bytes(self._delivery_bytes())):
+                or journal["report_sha256"] != revision_tx.digest_bytes(self._freeze_report_bytes())):
             raise DirectorError("FINAL_DELIVERY_BLOCKED: freeze and report transaction mismatch")
         current = filehash(output) if output.is_file() else None
         if current == journal["report_sha256"]:
@@ -2402,6 +2572,9 @@ class Director:
         output = revision_tx.require_local(self.job.resolve(), "delivery_report.md")
         journal=self.m.get("freeze_delivery")
         if not journal:
+            if self.m["state"] == "FINALIZED" or p0.load_state(self.job).get("final_master_frozen"):
+                # A legacy freeze has no pending delivery transaction to finish.
+                return
             require_path_write(output)
             manifest_out = revision_tx.require_local(self.job.resolve(), "delivery_manifest.json")
             new_dm = self.delivery_manifest()
@@ -2421,12 +2594,13 @@ class Director:
             write(manifest_out, new_dm)
             return
         with lock(self.job):
-            committed=self._freeze_delivery_committed()
+            committed=self._freeze_report_committed()
+            indexed=self._freeze_index_committed()
             pending=self._freeze_delivery_pending()
-            if committed and (pending is None or not pending.exists()):
+            if committed and indexed and (pending is None or not pending.exists()):
                 return
             require_path_write(output)
-            payload=self._delivery_bytes()
+            payload=self._freeze_report_bytes()
             if pending is None:
                 # Older unfinished B.6 journal has no ownership for its random
                 # temp names. Claim only an unoccupied transaction-specific slot.
@@ -2446,13 +2620,17 @@ class Director:
                         os.fsync(handle.fileno())
                 if filehash(pending)!=journal["report_sha256"]:
                     raise DirectorError("FINAL_DELIVERY_BLOCKED: staged report SHA256 mismatch")
-                if not self._freeze_delivery_committed():
+                if not self._freeze_report_committed():
                     if not output.exists():
                         os.link(pending,output)
                     else:
                         pending.replace(output)
-            if not self._freeze_delivery_committed():
+            if not self._freeze_report_committed():
                 raise DirectorError("FINAL_DELIVERY_BLOCKED: report not committed")
+            if not self._freeze_index_committed():
+                write(revision_tx.require_local(self.job.resolve(), "delivery_manifest.json"), self._frozen_index())
+            if not self._freeze_delivery_committed():
+                raise DirectorError("FINAL_DELIVERY_BLOCKED: frozen index not committed")
             try:
                 pending.unlink(missing_ok=True)
             except OSError as exc:
@@ -2548,7 +2726,7 @@ class Director:
         """Use the same live eligibility checks on every already-issued human route."""
         action = self.m["next_action"]
         try:
-            _, route, ready = self._delivery_panel(
+            _, route, ready, _ = self._delivery_panel(
                 digest(read(self.job / p0.PLAN_NAME)), review, p0.load_state(self.job),
                 read(self.job / p0.QA_NAME), read(self.job / "qa/automated.json"), True)
             return (ready and action.get("kind") == "HUMAN_REVIEW" and action.get("delivery_state") == route
@@ -2562,8 +2740,16 @@ class Director:
         if self.m.get('operator_hold', {}).get('active'):
             return self.m['next_action']
         if self.m["state"] == "FINALIZED":
-            freeze=self.finalize() if self.m["freeze"].get("transaction_id") else self.m["freeze"]
-            return {"state":"FINALIZED","freeze":freeze,"render_executed":False}
+            if (self.m.get("freeze") or {}).get("transaction_id"):
+                freeze = self.finalize()
+            else:
+                try:
+                    self._require_frozen_replay()
+                except DirectorError:
+                    return {"state":"FINALIZED", "kind":"FINAL_REVALIDATION_REQUIRED",
+                            "delivery_status":"NOT_READY", "render_executed":False, "executable_now":False}
+                freeze = self.m["freeze"]
+            return {"state":"FINALIZED","freeze":freeze,"delivery_status":"FINALIZED","render_executed":False}
         if self.m.get("approval") and p0.load_state(self.job).get("final_master_frozen"):
             return self.finalize()
         if (self.m.get('selection_guard') or {}).get('status') == 'SELECTION_IDENTITY_REQUIRED':
@@ -2746,6 +2932,7 @@ def main():
     args=parser().parse_args()
     job=None
     managed=False
+    read_action = args.action in {"status","doctor","verify-approval","export-workbench","workbench","draft-plan"}
     try:
         if args.action == 'trace-time':
             # Keep failures outside the mutable action/last_error path, even for managed jobs.
@@ -2787,18 +2974,21 @@ def main():
         managed=marker.is_file()
         if managed:
             managed=read(marker).get('workflow_kind')=='REVIEWER_REVISION'
-        if managed and args.action in {'status','doctor','verify-approval','export-workbench'}:
-            if args.action=='status':
-                print(json.dumps({"job":str(job),"result":read(job/'job_manifest.json')},ensure_ascii=False))
-            elif args.action=='doctor':
-                print(json.dumps({"job":str(job),"result":p0.diagnose_project(job)},ensure_ascii=False))
-            elif args.action=='export-workbench':
-                if not args.out:
-                    raise DirectorError('SCOPED_REVISION_WRITE_BLOCKED: 受管目录导出离线审片包须指定外部 --out 路径')
-                import studio_workbench_export
-                print(json.dumps({"job":str(job),"result":studio_workbench_export.export_static_workbench(job,Path(args.out))},ensure_ascii=False))
-            else:
-                print(json.dumps({"job":str(job),"result":Director(job).verify_approval_candidate(read(args.file),args.user_text)},ensure_ascii=False))
+        if args.action in {'status','doctor','verify-approval','export-workbench'}:
+            guard = lock(job,create=False) if not managed and (job/".director.lock").is_file() else contextlib.nullcontext()
+            with guard:
+                if args.action=='status':
+                    result=read(job/'job_manifest.json')
+                elif args.action=='doctor':
+                    result=p0.diagnose_project(job)
+                elif args.action=='export-workbench':
+                    if managed and not args.out:
+                        raise DirectorError('SCOPED_REVISION_WRITE_BLOCKED: 受管目录导出离线审片包须指定外部 --out 路径')
+                    import studio_workbench_export
+                    result=studio_workbench_export.export_static_workbench(job,Path(args.out) if args.out else None)
+                else:
+                    result=Director(job, read_only=True).verify_approval_candidate(read(args.file),args.user_text)
+            print(json.dumps({"job":str(job),"result":result},ensure_ascii=False))
             return 0
         if args.action=='workbench':
             import studio_workbench_server
@@ -2817,10 +3007,8 @@ def main():
         if managed and args.action not in {'creative-decisions','approve','finalize'}:
             raise DirectorError('SCOPED_REVISION_MANAGED_JOB: use the fenced revision executor')
         with lock(job):
-            d=Director(job)
+            d=Director(job, read_only=read_action)
             if args.action in {"intake","intake-assets"}:result={"job":str(job),"job_id":d.m["job_id"],"state":d.m["state"]}
-            elif args.action=="status":result=d.m
-            elif args.action=="doctor":result=p0.diagnose_project(job)
             elif args.action=="recover-patch":result=p0.command_recover_patch(argparse.Namespace(project=str(job),strategy=args.strategy))
             elif args.action=="draft-plan":
                 import plan_drafter
@@ -2829,10 +3017,6 @@ def main():
                 write(out_path,drafted)
                 result={"plan":str(out_path),"plan_hash":digest(drafted),"segments":len(drafted["segments"]),
                         "entities":len(drafted["entities"]),"auto_protected_pivots":len(drafted["draft_provenance"]["auto_protected_pivots"])}
-            elif args.action=="verify-approval":result=d.verify_approval_candidate(read(args.file),args.user_text)
-            elif args.action=="export-workbench":
-                import studio_workbench_export
-                result=studio_workbench_export.export_static_workbench(job,Path(args.out) if args.out else None)
             elif args.action=="run":result=d.resume(args.research)
             elif args.action=="resume":result=d.resume()
             elif args.action=="research":result=d.research(args.file)
@@ -2855,7 +3039,7 @@ def main():
             print(json.dumps({"job":str(job),"result":result},ensure_ascii=False))
         return 0
     except Exception as e:
-        if not isinstance(e, AsrRecoveryBlocked) and args.action not in {"consume-revision","creative-decisions"} and not managed and job and (job/"job_manifest.json").is_file():
+        if not read_action and not isinstance(e, AsrRecoveryBlocked) and args.action not in {"consume-revision","creative-decisions"} and not managed and job and (job/"job_manifest.json").is_file():
             try:
                 with lock(job):
                     snapshot = read(job / "job_manifest.json")

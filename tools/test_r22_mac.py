@@ -1,0 +1,358 @@
+"""Portable contract checks. Real macOS and media admission use the separate host smoke command."""
+from __future__ import annotations
+import copy
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+import studio_agent as agent
+import studio_agent_preview as preview
+import studio_mac as ui
+import studio_mac_guard as guard
+import studio_mac_runtime as mac
+import studio_mac_timeline as timeline
+import studio_speech as speech
+
+
+def proof(component="interview-draft"):
+    row = dict(pid=14, network={"loopback": errno.EPERM, "external": errno.EACCES},
+               read_denied=True, write_denied=True)
+    return dict(status="PASS", mode=mac.MAC_MODE, component=component,
+                result={"status": guard._ALLOWED[component]}, acl_cleanup="NO_GRANTS",
+                process_cleanup="EXITED", profile_sha256="f"*64, exit_code=0,
+                preflight={"parent": row, "child": dict(row, pid=15)})
+
+
+class MacCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="Mac 文字 O'Brien "))).resolve()
+        self.site = self.tmp / "sites" / "one"
+        self.workspace = mac.workspace(self.site)
+        self.fake = self.tmp / "brew"
+        self.config = self.site / "preview.json"
+
+    def binaries(self):
+        for name in ("ffmpeg", "ffprobe", "whisper-cli"):
+            formula = mac.TOOLS[name][0]
+            path = self.fake / "Cellar" / formula / "1.0" / "bin" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"inert fixture " + name.encode())
+            path.chmod(0o755)
+        paths = {name: self.fake / "Cellar" / mac.TOOLS[name][0] / "1.0" / "bin" / name for name in mac.TOOLS}
+        self.enterContext(patch.object(mac, "find_tool", side_effect=paths.__getitem__))
+        return paths
+
+    def setup_plan(self):
+        return dict(formulas=[], brew_found=False, model_bytes=0, speech=False, sandbox_present=True)
+
+    def test_no_media_install_when_opening_workspace(self):
+        with patch.object(mac.subprocess, "run") as invoke:
+            self.assertEqual(mac.workspace(self.site), self.workspace)
+            self.assertFalse(self.config.exists())
+            invoke.assert_not_called()
+
+    def test_mac_locality_uses_volume_flags_including_external_disks(self):
+        with patch.object(mac, "_mount_flags", return_value=0x1001):
+            mac.require_local_volume(self.site / "new")
+        with patch.object(mac, "_mount_flags", return_value=0x1), self.assertRaises(ValueError):
+            mac.require_local_volume(self.site)
+
+    def test_mac_blocks_network_workspace_before_creating_it(self):
+        target = self.site / "not-created"
+        with patch.object(sys, "platform", "darwin"), patch.object(mac, "_mount_flags", return_value=0):
+            with self.assertRaises(agent.Refused):
+                agent._workspace(target, create=True)
+        self.assertFalse(target.exists())
+
+    def test_check_never_uses_shell_or_model(self):
+        with patch.object(mac, "BREW", (self.fake,)), patch.object(mac.subprocess, "run") as run:
+            first = mac.inspect_setup(self.site)
+            second = mac.inspect_setup(self.site, speech=True)
+            self.assertEqual(first["formulas"], ["ffmpeg-full"])
+            self.assertEqual(first["model_bytes"], 0)
+            self.assertEqual(second["formulas"], ["ffmpeg-full", "whisper.cpp"])
+            self.assertGreater(second["model_bytes"], 0)
+            run.assert_not_called()
+
+    def test_no_silent_install_or_changed_plan(self):
+        with patch.object(mac, "_darwin"), patch.object(mac, "inspect_setup", return_value=self.setup_plan()), \
+                patch.object(mac.subprocess, "run") as runner:
+            with self.assertRaises(ValueError):
+                mac.install(self.site, self.setup_plan())
+            with self.assertRaises(ValueError):
+                mac.install(self.site, dict(self.setup_plan(), formulas=["changed"]), confirmed=True)
+            runner.assert_not_called()
+
+    def test_offline_has_no_install_fallback(self):
+        plan = {**self.setup_plan(), "formulas": ["ffmpeg-full"], "brew_found": True}
+        with patch.object(mac, "_darwin"), patch.object(mac, "inspect_setup", return_value=plan), \
+                patch.object(mac.subprocess, "run") as runner:
+            with self.assertRaises(ValueError):
+                mac.install(self.site, plan, confirmed=True, offline=True)
+            runner.assert_not_called()
+
+    def test_no_sandbox_no_registration(self):
+        plan = {**self.setup_plan(), "sandbox_present": False}
+        with patch.object(mac, "_darwin"), patch.object(mac, "inspect_setup", return_value=plan):
+            with self.assertRaises(ValueError):
+                mac.install(self.site, plan, confirmed=True)
+        self.assertFalse(self.config.exists())
+
+    def test_probe_failure_keeps_prior_configuration(self):
+        self.binaries()
+        self.config.write_bytes(b"old")
+        with patch.object(mac, "_darwin"), patch.object(guard, "doctor", return_value={"status":"FAIL"}), \
+                patch.object(mac, "inspect_setup", return_value=self.setup_plan()):
+            with self.assertRaises(ValueError):
+                mac.install(self.site, self.setup_plan(), confirmed=True)
+        self.assertEqual(self.config.read_bytes(), b"old")
+
+    def test_runtime_registration_rejects_byte_drift(self):
+        paths = self.binaries()
+        with patch.object(mac, "_darwin"):
+            manifest = mac._manifest(self.site, False)
+            mac._register(self.site, manifest)
+            self.assertEqual(mac.verify(self.config), manifest)
+            mac._register(self.site, manifest)
+            self.assertEqual(list(self.site.glob("preview-backup-*")), [])
+            paths["ffmpeg"].write_bytes(b"different")
+            with self.assertRaises(ValueError):
+                mac.verify(self.config)
+
+    def test_preview_tools_alone_do_not_enable_asr(self):
+        self.binaries()
+        with patch.object(mac, "_darwin"):
+            mac._register(self.site, mac._manifest(self.site, False))
+            with self.assertRaises(ValueError):
+                mac.verify(self.config, speech=True)
+
+    def test_runtime_registration_preserves_unrelated_data(self):
+        self.binaries()
+        self.config.write_bytes(b'{"custom":true}')
+        with self.assertRaises(ValueError):
+            mac._register(self.site, mac._manifest(self.site, False))
+        self.assertEqual(self.config.read_bytes(), b'{"custom":true}')
+
+    def test_runtime_rejects_redirected_output_root(self):
+        self.binaries()
+        mac._register(self.site, mac._manifest(self.site, False))
+        doc = json.loads(self.config.read_bytes())
+        doc["installed_runtime"] = str(self.tmp)
+        self.config.write_bytes(mac._encoded(doc))
+        with patch.object(mac, "_darwin"), self.assertRaises(ValueError):
+            mac.verify(self.config)
+
+    def test_model_offline_digest_and_bad_cache(self):
+        local = self.tmp / "offline.bin"
+        local.write_bytes(b"test")
+        spec = {"model": {"size": 4, "sha256": hashlib.sha256(b"test").hexdigest()}}
+        with patch.object(mac, "packages", return_value=spec), patch.object(mac.subprocess, "run") as run:
+            self.assertEqual(mac._get_model(self.site, source=local), spec["model"]["sha256"])
+            path = mac.model_path(self.site)
+            path.write_bytes(b"same")
+            with self.assertRaises(ValueError):
+                mac._get_model(self.site, source=local)
+            self.assertEqual(path.read_bytes(), b"same")
+            run.assert_not_called()
+
+    def test_bad_model_never_becomes_active(self):
+        local = self.tmp / "offline.bin"
+        local.write_bytes(b"bad")
+        spec = {"model": {"size": 3, "sha256": "c"*64}}
+        with patch.object(mac, "packages", return_value=spec), self.assertRaises(ValueError):
+            mac._get_model(self.site, source=local)
+        self.assertFalse(mac.model_path(self.site).exists())
+        self.assertEqual(local.read_bytes(), b"bad")
+
+    def test_only_fresh_candidates_after_changing_conditions(self):
+        session = ui.Session(self.workspace)
+        session.accept(dict(source_name="test.srt", run_id="0"*20, status="PROPOSALS_READY"))
+        session.movie = self.tmp / "film.mp4"
+        req = session.preview_request("B")
+        self.assertEqual((req["rights"], req["timing"]), (False, False))
+        session.reset()
+        with self.assertRaises(ValueError):
+            session.preview_request("A", rights=True, timing=True)
+
+    def test_sample_cannot_authorize_an_unrelated_movie(self):
+        session = ui.Session(self.workspace)
+        session.accept(dict(source_name="demo.srt", run_id="a"*20, status="PROPOSALS_READY"), sample=True)
+        session.movie = self.tmp / "example.mov"
+        with self.assertRaises(ValueError):
+            session.preview_request("A", rights=True, timing=True)
+
+    def test_speech_binding_survives_replan_not_source_change(self):
+        session = ui.Session(self.workspace)
+        task = dict(source_name="file.srt", run_id="a"*20, status="PROPOSALS_READY")
+        session.movie = self.tmp / "original.mov"
+        session.accept(dict(task, speech={"source_sha256":"b"*64}))
+        session.reset()
+        session.accept(task)
+        self.assertEqual(session.preview_request("B")["asr_source"], "b"*64)
+        session.reset(source=True)
+        self.assertIsNone(session.speech)
+        self.assertIsNone(session.movie)
+
+    def test_real_text_roundtrip_and_changed_inbox(self):
+        task = ui.demo(self.workspace)["task"]
+        self.assertEqual(task["native_reviewer"], "NOT_RUN")
+        page = ui.open_output(self.workspace, task, "compare_html")
+        self.assertTrue(page.is_file())
+        (self.workspace / "inbox" / task["source_name"]).write_bytes(b"changed")
+        with self.assertRaises(agent.Refused):
+            ui.desk.previous(self.workspace, task)
+        page.write_text("changed", encoding="utf-8")
+        with self.assertRaises(ui.clients.CheckFailed):
+            ui.open_output(self.workspace, task, "compare_html")
+
+    def test_listen_page_must_match_local_caption_receipt(self):
+        folder = self.site / "transcripts" / "asr-demo"
+        folder.mkdir(parents=True)
+        page = folder / ("listen-" + hashlib.sha256(b"ok").hexdigest()[:12] + ".html")
+        page.write_bytes(b"ok")
+        speech_item = {"listen":str(page), "archive":str(folder / "transcript.srt")}
+        self.assertEqual(ui.listen_file(self.site, speech_item), page)
+        page.write_bytes(b"bad")
+        with self.assertRaises(ValueError):
+            ui.listen_file(self.site, speech_item)
+
+    def test_bootstrap_is_posix_and_pinned(self):
+        script = (TOOLS.parent / "Studio.command").read_bytes()
+        self.assertTrue(script.startswith(b"#!/bin/sh\n"))
+        self.assertNotIn(b"\r", script)
+        for value in (b"pkgutil --check-signature", b"shasum -a 256", b"python.org/ftp/python/",
+                      b"--proto-redir '=https'", b"-I -B -X utf8", b"tkinter"):
+            self.assertIn(value, script)
+        self.assertEqual(len(re.findall(rb"digest='[0-9a-f]{64}'", script)), 1)
+        self.assertNotIn(b"sudo ", script)
+        self.assertNotIn(b"xattr ", script)
+
+
+class Isolation(unittest.TestCase):
+    def test_fixture_matches_director_minimum(self):
+        code = Path(guard.__file__).read_text("utf-8")
+        self.assertIn("testsrc2=size=1280x720:rate=25:duration=48", code)
+        self.assertEqual(len(ui.desk.EXAMPLE)*4, 48)
+
+    def test_macos_receipt_is_native_only(self):
+        with patch.object(sys, "platform", "win32"), self.assertRaises(ValueError):
+            guard.verify_receipt(proof(), "interview-draft")
+
+    def test_macos_receipt_is_component_specific(self):
+        with patch.object(sys, "platform", "darwin"):
+            guard.verify_receipt(proof(), "interview-draft")
+            with self.assertRaises(ValueError):
+                guard.verify_receipt(proof(), "transcribe")
+            speech._review_receipt(proof("transcribe"))
+            with self.assertRaises(ValueError):
+                speech._review_receipt(proof())
+
+    def test_macos_receipt_does_not_reuse_an_acl_stamp(self):
+        for key, value in (("mode", "ZERO_CAPABILITY_COMMAND"),("acl_cleanup","REVOKED"),
+                           ("exit_code", False),("process_cleanup","UNKNOWN"),("profile_sha256","")):
+            with self.subTest(field=key), patch.object(sys, "platform", "darwin"), self.assertRaises(ValueError):
+                guard.verify_receipt({**proof(), key:value}, "interview-draft")
+
+    def test_incomplete_or_network_reachable_child_blocks(self):
+        for side in ("parent", "child"):
+            for field, value in (("network",{"external":111,"loopback":errno.EACCES}),
+                                 ("read_denied",False),("write_denied",False),
+                                 ("network",{"external":True,"loopback":errno.EPERM})):
+                data = copy.deepcopy(proof())
+                data["preflight"][side][field] = value
+                with self.subTest(side=side, field=field), patch.object(sys,"platform","darwin"), self.assertRaises(ValueError):
+                    guard.verify_receipt(data,"interview-draft")
+
+    def test_profile_never_treats_a_path_as_policy(self):
+        root = Path(__file__).resolve().parent.parent.parent / "space (quoted) '"
+        with patch.object(guard, "BREW", (Path(sys.base_prefix).resolve() / "brew",)):
+            result = guard.profile(root / "output", [], source=root / "selected.mov")
+        content = result[-1]
+        self.assertIn("(deny default)", content)
+        self.assertIn("(deny network*)", content)
+        self.assertNotIn("quoted", content)
+        self.assertTrue(any(str(root / "selected.mov") in arg for arg in result[:-1]))
+        self.assertEqual(content.count("file-write*"), 1)
+
+    def test_rejects_broad_output_path(self):
+        with self.assertRaises(ValueError):
+            guard.profile(Path(Path.cwd().anchor), [])
+
+    def test_unverified_process_is_never_a_worker(self):
+        with patch.object(sys, "platform", "linux"), self.assertRaises(RuntimeError):
+            guard._deny_test(Path.cwd() / "canary")
+
+    def test_deny_probe_tests_write_without_requesting_read(self):
+        with patch.object(sys, "platform", "darwin"), patch.object(guard.socket, "socket") as sock, \
+                patch.object(guard.os,"open", side_effect=[PermissionError(), 29]) as file_open, \
+                patch.object(guard.os,"close") as file_close:
+            sock.return_value.__enter__.return_value.connect_ex.return_value = errno.EPERM
+            with self.assertRaisesRegex(RuntimeError, "MAC_FILES_UNVERIFIED"):
+                guard._deny_test("canary")
+            self.assertEqual([item.args[1] for item in file_open.call_args_list], [os.O_RDONLY, os.O_WRONLY])
+            file_close.assert_called_once_with(29)
+
+    def test_preflight_cannot_fall_back_to_host(self):
+        with patch.object(mac, "_darwin"), patch.object(Path, "is_file", return_value=False), \
+                patch.object(guard, "_run") as runner:
+            with self.assertRaises(ValueError):
+                guard.run(Path.cwd(), {}, Path.cwd(), "doctor")
+            runner.assert_not_called()
+
+
+class Timeline(unittest.TestCase):
+    @staticmethod
+    def fixture():
+        from test_r20_preview_audit import fixture_plan, fixture_report
+        d = fixture_plan()
+        return d, fixture_report(d)["measurements"]
+
+    def test_xml_time_and_uri_are_frame_exact(self):
+        plan, measured = self.fixture()
+        source = Path.cwd() / "space & 测试.mov"
+        root = ET.fromstring(timeline.fcpxml(plan, measured, source))
+        self.assertEqual(root.find(".//asset").get("src"), source.as_uri())
+        self.assertEqual(root.find(".//asset-clip").get("start"), "8s")
+        self.assertEqual(root.find(".//sequence").get("duration"), "4s")
+        self.assertEqual(root.find(".//format").get("frameDuration"), "1/25s")
+
+    def test_xml_fractional_timebase(self):
+        plan, measured = self.fixture()
+        plan["chunk_cache"]["render_settings"]["fps_rational"] = "30000/1001"
+        measured["source_clock"]["grid"]["rate"] = measured["fps_rational"] = "30000/1001"
+        measured["frame_count"] = 120
+        with self.assertRaisesRegex(ValueError, "原片帧"):
+            timeline.fcpxml(plan, measured, Path.cwd() / "camera.mp4")
+        plan["segments"][0].update(target_sec="4.004", spec={"in_sec":"8.008", "out_sec":"12.012"})
+        plan["total_target_sec"] = "4.004"
+        root = ET.fromstring(timeline.fcpxml(plan, measured, Path.cwd() / "camera.mp4"))
+        self.assertEqual(root.find(".//format").get("frameDuration"), "1001/30000s")
+        self.assertEqual(root.find(".//sequence").get("duration"), "1001/250s")
+
+    def test_reverse_order_export_retains_source_time(self):
+        plan, measured = self.fixture()
+        plan["segments"].append(dict(id="K2", decision="KEEP", order=2, layer="primary",
+                                     program_in_sec="4", target_sec="2", spec=dict(in_sec="1",out_sec="3")))
+        plan["total_target_sec"] = "6"
+        measured["frame_count"] = 150
+        root = ET.fromstring(timeline.fcpxml(plan, measured, Path.cwd() / "camera.mp4"))
+        self.assertEqual([(r.get("offset"), r.get("start")) for r in root.findall(".//asset-clip")],
+                         [("0s", "8s"), ("4s", "1s")])
+
+    def test_xml_wrong_clock_or_source_rejected(self):
+        plan, measured = self.fixture()
+        for attr, value in (("sha256","e"*64),("frame_count",10),("grid",dict(status="FAIL", rate="25"))):
+            with self.subTest(field=attr), self.assertRaises(ValueError):
+                row = copy.deepcopy(measured)
+                row["source_clock"][attr] = value
+                timeline.fcpxml(plan,row,Path.cwd() / "source.mp4")

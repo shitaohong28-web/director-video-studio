@@ -50,7 +50,7 @@ textarea{resize:vertical;display:block;font:18px/1.52 "Microsoft YaHei UI","Sego
 [hidden]{display:none!important} @media(max-width:810px){.layout{display:flex;flex-direction:column;gap:12px}.layout>*{width:100%}aside{position:static}.wrap{width:92%}.stamp{font-size:12px}.tips{padding:12px}header .bar{gap:13px}.row{padding:12px}.toolbar{padding:12px}.empty{padding:6%}.empty span{font-size:14px}.clock{font-size:13px}.logo{font-size:21px}.head strong{font-size:20px}}
 .hint{background:#e7effc;color:#234268;padding:10px 12px;font-size:14px;overflow-wrap:anywhere;border-radius:7px;margin:0 0 8px}.reference{margin:16px 0 6px;border-top:1px solid var(--line);padding-top:12px}.reference summary{cursor:pointer;font-weight:600}.reference .tools{margin:10px 0}.reference .pick{background:#fffef9;border-color:var(--line)}.reference p{font-size:14px;color:var(--mid)}
 </style></head><body>
-<header><div class="wrap bar"><div class="logo"><i></i>Director</div><div class="stamp">R20　/　本机校对</div><button class="primary" id="save">另存修订稿 ↓</button></div></header>
+<header><div class="wrap bar"><div class="logo"><i></i>Director</div><div class="stamp">R21　/　本机校对</div><button class="primary" id="save">另存修订稿 ↓</button></div></header>
 <main class="wrap"><h1>校对自动字幕</h1><p>先核对黄色标记，再通读全稿。点击时间会多播放前后各一秒。</p>
 <div class="layout"><aside><div class="monitor">
 <div class="movie" id="screen"><video controls preload="metadata" playsinline id="media"></video><div id="empty" class="empty"><b>对着原声改字</b><span>选取转录时使用的原片或录音。素材只在当前浏览器里播放。</span></div><div class="reading" id="audioCue" hidden></div></div>

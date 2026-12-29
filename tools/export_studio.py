@@ -23,7 +23,7 @@ FILES=[
  'tools/t05_audio_contract.py','tools/t05_audio_observation.py','tools/dialogue_master.py',
  'tools/video_clock.py','tools/pool_retime.py','tools/time_mapping.py','tools/broll_sampling.py',
  'tools/sync_inventory.py','tools/subtitle_guard.py','tools/cut_continuity.py','tools/interview_signals.py','tools/editorial_auto_review.py',
- 'tools/plan_drafter.py','tools/t19_content_sync.py','tools/director_job_lock.py',
+ 'tools/plan_drafter.py','tools/story_focus.py','tools/interview_review.py','tools/t19_content_sync.py','tools/director_job_lock.py',
  'tools/evidence_revision.py','tools/revision_transaction.py','tools/revision_write_fence.py',
  'tools/studio_budget.py',
  'tools/studio_knowledge.py','tools/studio_review_context.py',
@@ -67,6 +67,12 @@ FILES += ['tools/studio_speech_runtime.py','tools/speech-lock.json','tools/studi
           'tools/studio_speech.py','tools/studio_speech_view.py','tools/studio_client_check.py',
           'tools/studio_preview_audit.py','tools/test_r20_clients.py','tools/test_r20_preview_audit.py',
           'tools/test_r20_speech.py','tools/test_quote_boundary.py']
+FILES += ['tools/test_r21_clients.py', 'tools/test_r21_install.py', 'tools/studio_media_import.py']
+FILES += ['tools/test_r21_edit.py', 'tools/test_r21_import.py', 'tools/test_r21_delivery.py']
+FILES += ['tools/studio_episode_view.py','tools/check_episode_context.mjs']
+FILES += ['Studio.command','MACOS.md','tools/studio_mac.py','tools/studio_mac_runtime.py',
+          'tools/studio_mac_guard.py','tools/studio_mac_timeline.py','tools/test_r22_mac.py',
+          'tools/test_r22_edit.py','tools/test_r22_review.py','modules/video-reviewer-agent/cut_observations.py']
 PUBLIC_NAMES={'README.public.md':'README.md','public.gitignore':'.gitignore'}
 DIRS=[]  # New files require explicit source review; never recursively export user additions.
 ALLOWED_SUFFIX={'.py','.json','.md','.toml','.mjs','.ps1','.html','.css','.js'}
@@ -103,7 +109,7 @@ def scan(root):
                 continue
             if name in dirs:
                 continue
-            if rel not in ('.gitignore', 'Setup.cmd', 'Studio.cmd') and p.suffix.lower() not in ALLOWED_SUFFIX:
+            if rel not in ('.gitignore', 'Setup.cmd', 'Studio.cmd', 'Studio.command') and p.suffix.lower() not in ALLOWED_SUFFIX:
                 findings.append({'file': rel, 'kind': 'unapproved_type'})
                 continue
             try:
@@ -170,6 +176,8 @@ def export(out):
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open('xb') as handle:
             handle.write(public_bytes(source, name))
+        if public_name == 'Studio.command' and os.name != 'nt':
+            dest.chmod(0o755)
         rows.append({'path': public_name, 'sha256': hashlib.sha256(dest.read_bytes()).hexdigest()})
     findings = scan(out)
     manifest = {'schema_version':1, 'kind':'LOCAL_CANDIDATE_NOT_PUBLIC', 'history':'NOT_INCLUDED',

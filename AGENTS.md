@@ -24,6 +24,12 @@ Jobs are read only. No automatic publishing, uploads, purchases or model downloa
 
 ## Portable client entry
 
+For macOS, read MACOS.md and launch Studio.command. Use studio_local for
+the two supported macOS interview workers only. Require a live, deny-by-default
+macOS isolation receipt for both parent and child. Fail closed when unavailable.
+Keep the production and native review pipeline on its certified Windows host.
+Never use a Mac receipt in place of Windows AppContainer evidence, or vice versa.
+
 For a user installing on Windows x64, start with Studio.cmd and AGENT_CLIENTS.md.
 For tool-only hosts, use director-video over MCP stdio or the local function
 adapter. Ask for studio_status and studio_demo first. Only plan a transcript the

@@ -326,7 +326,8 @@
     const revVerdict = snap.delivery.dimensions.perception_and_independent_review.reviewer_verdict;
     pills.appendChild(el("span", { className: `pill pill-${statusTone(revVerdict)}` }, `REVIEWER: ${revVerdict}`));
 
-    $("stateBadge").textContent = snap.state || "--";
+    $("stateBadge").textContent = snap.state === "FINALIZED" && snap.delivery?.delivery_status !== "FINALIZED"
+      ? "已冻结 · 交付校验未通过" : snap.state || "--";
     $("revBadge").textContent = `rev ${snap.delivery && snap.delivery.plan_revision !== null ? snap.delivery.plan_revision : 0}`;
     const subModeText = state.staticMode
       ? "离线单文件审片交付包 · 零外部请求"
@@ -390,7 +391,10 @@
     const token = deliv.candidate_token;
     const dStatus = deliv.delivery_status || "NOT_READY";
     const sealedPreview = deliv.certification?.status === "SEALED_BYTES_ONLY";
-    $("candidateToken").textContent = sealedPreview
+    $("candidateToken").textContent = dStatus === "FINALIZED"
+      ? `已冻结 · 成片 ${String(deliv.freeze?.sha256 || "").slice(0, 12)} · 已核对文件与计划`
+      : dStatus === "APPROVED" ? "已记录本版批准"
+      : sealedPreview
       ? `只读审片 · 文件 ${String(deliv.review?.sha256 || "").slice(0, 12)} · 当前依赖未复核`
       : token
       ? `${token} · ${dStatus}`
@@ -962,7 +966,8 @@
         label: snap.delivery.isolated_test ? "4. 隔离试剪" : "4. 人工批准 (Human)",
         status: dims.human_approval.status,
         note: snap.delivery.isolated_test ? (playbackNote(snap) || "仅供看听和反馈，禁止冻结") :
-          dims.human_approval.approved_at ? `批准时间 ${dims.human_approval.approved_at}` : "未获真实人类批准，严禁冻结 FINAL",
+          dims.human_approval.approved_at ? `批准时间 ${dims.human_approval.approved_at}` :
+          snap.state === "FINALIZED" ? "工程已冻结。当前视图未确认原批准记录。" : "本版尚无已核验的人工批准。",
       },
     ];
     for (const c of cards) {
@@ -1353,7 +1358,7 @@
     }
 
     const isolated = snap.delivery?.isolated_test === true;
-    document.querySelector('[data-tab="approval"]').textContent = isolated ? "试剪看听" : "批准口令预检";
+    document.querySelector('[data-tab="approval"]').textContent = isolated ? "试剪看听" : "终审状态";
     $("productionApproval").classList.toggle("hidden", isolated);
     $("isolatedReviewNotice").classList.toggle("hidden", !isolated);
     if (isolated) {
@@ -1361,20 +1366,26 @@
         ? playbackNote(snap) + " 本次反馈未逐字确认字幕。独立审查原判保留。"
         : "请连续看听当前试剪，记录有问题的时间点。本工程不接受批准口令，也不能冻结或发布。";
     }
-    $("verifyApprovalBtn").disabled = isolated;
-    $("approvalInput").disabled = isolated;
-    if (isolated) {
+    const phrases = snap.delivery?.exact_approval_phrases || [];
+    const canCheck = !isolated && phrases.length > 0 && snap.delivery?.delivery_status === "READY_FOR_HUMAN_REVIEW";
+    $("approvalChecks").classList.toggle("hidden", !canCheck);
+    $("copyPhraseBtn").classList.toggle("hidden", !canCheck);
+    $("verifyApprovalBtn").disabled = !canCheck;
+    $("approvalInput").disabled = !canCheck;
+    $("copyPhraseBtn").disabled = !canCheck;
+    if (!canCheck) {
       $("approvalInput").value = "";
-      $("approvalResultBox").textContent = "等待核验...";
-      $("exactPhraseText").textContent = "";
-      $("copyPhraseBtn").disabled = true;
+      $("approvalResultBox").textContent = "";
+      $("exactPhraseText").textContent = isolated ? ""
+        : snap.delivery?.delivery_status === "FINALIZED" ? "已核对冻结文件，无需再次批准。"
+        : snap.state === "FINALIZED" ? "冻结文件或收据未通过核对，交付仍保持只读。"
+        : snap.delivery?.dimensions?.human_approval?.status === "APPROVED" ? "已记录本版批准。"
+        : snap.delivery?.delivery_blockers?.includes("OPERATOR_HOLD") ? "用户已暂停制作，暂不接受批准。"
+        : snap.delivery?.certification?.status === "SEALED_BYTES_ONLY" ? "已核对封存文件。当前视图只供看听，不提供批准口令。"
+        : "当前候选尚未通过交付检查。";
       return;
     }
-    const phrases = (snap.delivery && snap.delivery.exact_approval_phrases) || [];
-    $("exactPhraseText").textContent = phrases[0] || (snap.delivery?.certification?.status === "SEALED_BYTES_ONLY"
-      ? "已核对封存文件。当前视图只供看听，不提供批准口令。"
-      : "当前候选尚未通过 P0 认证，禁止批准生成 FINAL");
-    $("copyPhraseBtn").disabled = !phrases.length;
+    $("exactPhraseText").textContent = phrases[0];
   }
 
   function renderInspector(item) {
@@ -1386,7 +1397,8 @@
       if (!snap) return;
       const fields = [
         ["Job ID", snap.job_id, true],
-        ["状态", snap.state, true],
+        ["工程状态", snap.state, true],
+        ["交付状态", snap.delivery.delivery_status || "NOT_READY", true],
         ["Plan Revision", String(snap.delivery.plan_revision ?? 0), true],
         ["Plan Hash", snap.delivery.plan_hash || "无", true],
         ["来源 URL", snap.source_url || "本地素材", true],
@@ -1554,7 +1566,7 @@
     const roles = (board && board.roles) || [];
     for (const r of roles) {
       const st = String(r.status || "PENDING");
-      const tone = /PASS|READY|DONE|FINALIZED|APPROVED/i.test(st)
+      const tone = /^(PASS|READY|DONE|FINALIZED|APPROVED)$/i.test(st)
         ? "tone-ok"
         : (/FAIL|BLOCKED|ERROR/i.test(st) ? "tone-err" : "tone-warn");
       const card = el("div", { className: `handoff-card ${tone}` });
