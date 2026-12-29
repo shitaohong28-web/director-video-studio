@@ -50,7 +50,17 @@ function Get-StudioPortableLayout([string]$Source) {
 }
 
 function Get-StudioLock {
-    return (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'portable-lock.json') -Encoding UTF8 -Raw | ConvertFrom-Json)
+    $path = Join-Path $PSScriptRoot 'portable-lock.json'
+    Assert-StudioPlainPath $path
+    return (Get-Content -LiteralPath $path -Encoding UTF8 -Raw | ConvertFrom-Json)
+}
+
+function Get-StudioFreeSpace([string]$Base) {
+    return [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Base)).AvailableFreeSpace
+}
+
+function Get-StudioFileSystem([string]$Base) {
+    return [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Base)).DriveFormat
 }
 
 function Assert-StudioPython($Layout, $Lock) {
@@ -61,6 +71,7 @@ function Assert-StudioPython($Layout, $Lock) {
     $items = @(Get-ChildItem -LiteralPath $Layout.python -Force)
     if ($items.Count -ne $names.Count) { throw 'PYTHON_FILES_CHANGED: keep the folder and use a new DVS_PORTABLE_ROOT.' }
     foreach ($file in $names) {
+        if ($file.Name -notmatch '^[\w.-]+$' -or $file.Name -in @('.','..')) {throw 'Invalid Python file lock.'}
         if (-not (Test-StudioDigest (Join-Path $Layout.python $file.Name) $file.Value)) {
             throw "PYTHON_HASH_MISMATCH: $($file.Name). Use a fresh DVS_PORTABLE_ROOT."
         }

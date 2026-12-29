@@ -28,6 +28,13 @@ PREVIEW_RECEIPT = "preview-receipt.json"
 PREVIEW_SCHEMA = "director-preview-receipt-v1"
 
 
+def isolation_fields():
+    if sys.platform == "darwin":
+        from studio_mac_runtime import MAC_MODE
+        return MAC_MODE, "NO_GRANTS"
+    return "ZERO_CAPABILITY_COMMAND", "REVOKED"
+
+
 def _local(raw, *, directory=False, optional=False):
     """Check every existing component before any resolution or opening."""
     path = Path(raw)
@@ -39,6 +46,9 @@ def _local(raw, *, directory=False, optional=False):
         # A mapped network share can look like a local drive letter.
         if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) not in (2, 3, 6):
             _invalid()
+    elif sys.platform == "darwin":
+        from studio_mac_runtime import require_local_volume
+        require_local_volume(path)
     try:
         for parent in reversed(path.parents):
             _plain(parent, directory=True)
@@ -86,12 +96,16 @@ def _identity(config, media, transcript):
             _local(path, directory=True, optional=True)
     runtime = _local(doc["installed_runtime"], directory=True)
     manifest = _local(runtime / "installed-tools.json")
-    for exe in ("ffmpeg.exe", "ffprobe.exe"):
-        _local(runtime / "ffmpeg" / exe)
-    from studio_environment import runtime_layout
-    _, issues = runtime_layout(doc, preview=True, verify_files=True)
-    if issues:
-        _invalid()
+    if sys.platform == "darwin":
+        from studio_mac_runtime import verify
+        verify(config)
+    else:
+        for exe in ("ffmpeg.exe", "ffprobe.exe"):
+            _local(runtime / "ffmpeg" / exe)
+        from studio_environment import runtime_layout
+        _, issues = runtime_layout(doc, preview=True, verify_files=True)
+        if issues:
+            _invalid()
     # studio_local verifies the runtime manifest against the actual binaries
     # before granting access. Here we also bind the operator's chosen manifest.
     from export_studio import FILES
@@ -126,7 +140,17 @@ class _PermitParser(argparse.ArgumentParser):
         raise Refused("INVALID_PERMIT_ARGUMENTS", "请用 permit --help 核对个人授权参数。")
 
 
-def issue_cli(argv, *, expected_transcript_sha256=None, expected_media_sha256=None):
+def edit_identity(brief, option):
+    """Sign the chosen order and exact spans, without binding generated paths."""
+    oid = OPTION[option]
+    matches = [o for o in brief["structural_options"]["options"] if o["option_id"] == oid]
+    if len(matches) != 1 or not matches[0]["keeps"]:
+        _invalid()
+    spans = [[k["id"], k["in_sec"], k["out_sec"]] for k in matches[0]["keeps"]]
+    return hashlib.sha256(_encode([brief["goal"], oid, spans]).encode("utf-8")).hexdigest()
+
+
+def issue_cli(argv, *, expected_transcript_sha256=None, expected_media_sha256=None, expected_edit=None):
     """This entry is absent from both tool catalogs and from dispatch()."""
     parser = _PermitParser(prog="studio_agent.py permit", allow_abbrev=False,
                            description="由操作者在独立终端签发一次本机原文字幕试剪许可。")
@@ -162,6 +186,10 @@ def issue_cli(argv, *, expected_transcript_sha256=None, expected_media_sha256=No
         # The operator saw a specific plan and (for ASR) a specific recording.
         # Compare to the exact identity we are about to sign, before creating any grant.
         identity = doc["identity"]
+        if expected_edit is not None:
+            if not re.fullmatch("[0-9a-f]{64}", expected_edit):
+                _invalid()
+            doc["chosen_edit"] = expected_edit
         if expected_transcript_sha256 is not None and identity["transcript"] != expected_transcript_sha256:
             raise Refused("PLAN_CHANGED", "授权期间字幕已改变，请重新核对选段。")
         if expected_media_sha256 is not None and identity["media"] != expected_media_sha256:
@@ -277,6 +305,8 @@ def _import(root, run, out, doc, source):
     _plain(out, directory=True)
     raw_brief = _read(out / "edit_brief.json", bridge.MAX_REPORT)
     brief = _decode(raw_brief)
+    if "chosen_edit" in doc and not hmac.compare_digest(doc["chosen_edit"], edit_identity(brief, plan["option"])):
+        raise Refused("PLAN_CHANGED", "本次选段顺序或范围与确认时不同，已在渲染前停止。请重新比较方案。")
     if (brief["target_duration_sec"] != plan["target_duration_sec"]
             or brief["selected_option_id"] != OPTION[plan["option"]]):
         _invalid()
@@ -304,7 +334,7 @@ def _projection(root, run, files, option, frames, technical_review):
         if name not in ("status", "human_review_required"):
             bridge._number(value)
     return {
-        **bridge.GATES, "status": "DRAFT_ONLY", "acl_cleanup": "REVOKED", "media_rendered": True,
+        **bridge.GATES, "status": "DRAFT_ONLY", "acl_cleanup": isolation_fields()[1], "media_rendered": True,
         "human_approval": False, "review_master_rendered": False, "final": False,
         "selected_option": option, "frames": frames, "subtitle_mode": "burned",
         "technical_review": review,
@@ -361,8 +391,7 @@ def _load_receipt(root, run):
     body = _decode(raw)["body"]
     if (not hmac.compare_digest(raw, _receipt_bytes(root, body))
             or body["schema"] != PREVIEW_SCHEMA or body["run_id"] != run.name
-            or body["status"] != "DRAFT_ONLY" or body["mode"] != "ZERO_CAPABILITY_COMMAND"
-            or body["acl_cleanup"] != "REVOKED"):
+            or body["status"] != "DRAFT_ONLY" or (body["mode"], body["acl_cleanup"]) != isolation_fields()):
         _invalid()
     return body
 
@@ -398,9 +427,20 @@ def preview_summary(root, run):
 
 
 def _verify(root, run, out, doc, receipt):
+    if out != run / "preview" or run.parent != root / "runs":
+        _invalid()
+    if sys.platform == "darwin":
+        from studio_mac_guard import verify_receipt
+        verify_receipt(receipt, "interview-draft")
+    else:
+        _verify_windows(receipt)
+    return _verify_result(root, run, out, doc, receipt)
+
+
+def _verify_windows(receipt):
     proof = receipt["preflight"]["proof"]
     token = receipt["launch"]["suspended_token"]
-    if (out != run / "preview" or run.parent != root / "runs" or type(receipt["launch"]["exit_code"]) is not int
+    if (type(receipt["launch"]["exit_code"]) is not int
             or receipt["status"] != "PASS" or receipt["mode"] != "ZERO_CAPABILITY_COMMAND"
             or receipt["acl_cleanup"] != "REVOKED" or receipt["launch"]["exit_code"] != 0
             or token["is_appcontainer"] is not True or token["capability_sids"] != []
@@ -408,6 +448,9 @@ def _verify(root, run, out, doc, receipt):
             or proof["parent_receipt"]["zero_payload_tcp_probe_error"] != 10013
             or proof["child"]["receipt"]["zero_payload_tcp_probe_error"] != 10013):
         _invalid()
+
+
+def _verify_result(root, run, out, doc, receipt):
     result = receipt["result"]
     preview = result["material_preview"]
     digest = doc["identity"]["media"]
@@ -449,7 +492,8 @@ def _verify(root, run, out, doc, receipt):
     summary = verify(draft, report)
     fps = Fraction(report["measurements"]["fps_rational"])
     text = _read(files["subtitles"], bridge.MAX_REPORT).decode("utf-8-sig").replace("\r\n","\n")
-    if (preview["preview_version"] != VERSION or preview["technical_review"] != summary
+    if (report["preview_version"] != VERSION or preview["preview_version"] != VERSION
+            or preview["technical_review"] != summary
             or preview["picture"] != report["measurements"]["picture"]["status"]
             or preview["audio"] != report["measurements"]["audio"]["audio_event_sync"]["status"]
             or text != captions(draft, preview["frames"]/fps)
@@ -484,7 +528,9 @@ def _produce(root, doc, run_id):
         _plain(root / "runs", directory=True)
         run.mkdir(mode=0o700)
         imported = _import(root, run, out, doc, source)
-    except Exception:
+    except Exception as error:
+        if isinstance(error, Refused) and error.result.get("error") == "PLAN_CHANGED":
+            raise Refused("PLAN_CHANGED", "一次试剪许可已使用。选段顺序或范围与确认时不同，未渲染。请重新比较方案。") from None
         raise Refused("PREVIEW_IMPORT_FAILED", "许可已使用。请核对完整时间码、原片匹配、选题与双方案生成条件。") from None
     _check_inputs(root, doc)
     command = ["--config", doc["config"], "--output-root", str(out), "--media", doc["media"],
@@ -498,7 +544,12 @@ def _produce(root, doc, run_id):
         raise Refused("ACL_UNVERIFIED", "未确认本机权限回收，请先在本机检查隔离启动记录。许可已使用。") from None
     if code and receipt.get("status") == "PREFLIGHT_BLOCKED" and receipt["acl_cleanup"] == "NO_GRANTS":
         raise Refused("PREFLIGHT_BLOCKED", "隔离启动前已停止，未新增访问权限。请检查安装、可用空间与媒体路径。许可已使用。")
-    if code and receipt.get("acl_cleanup") == "REVOKED":
+    if code and receipt.get("acl_cleanup") == isolation_fields()[1]:
+        if sys.platform == "darwin":
+            from studio_mac_guard import MEMORY_ERRORS
+            cause = str(receipt.get("worker_error", ""))
+            if cause in MEMORY_ERRORS:
+                raise Refused(cause, MEMORY_ERRORS[cause] + "本次许可已使用。")
         advice = _failure_advice(out, doc["identity"]["media"])
         if advice:
             raise Refused("PREVIEW_TECHNICAL_STOP", advice + "本次许可已使用。")
