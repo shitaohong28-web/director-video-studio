@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15-intel]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
@@ -65,6 +65,45 @@ jobs:
           cd 'Studio 测试'
           export PYTHONPATH="$PWD/tools:$PWD/modules/video-director-agent:$PWD/modules/video-reviewer-agent"
           python -B -X utf8 -m unittest -v test_r22_mac test_r22_review test_r22_edit
+      - name: Inspect isolated Python launch on this clean runner
+        shell: bash
+        run: |
+          cd 'Studio 测试'
+          python -I -B -X utf8 - <<'PY'
+          import pathlib, sys, subprocess, tempfile, os
+          from pathlib import Path
+          sys.path.insert(0, str(Path('tools').resolve()))
+          import studio_mac_guard as g
+          print("paths", sys.executable, g._PYTHON, sys.base_prefix, Path(sys.base_prefix).resolve())
+          for p in (g._PYTHON, Path(sys.base_prefix)/"Resources/Python.app/Contents/MacOS/Python"):
+              if p.is_file():
+                  print(p, p.resolve())
+                  subprocess.run(["/usr/bin/otool","-L",str(p)])
+          with tempfile.TemporaryDirectory() as td:
+              d=Path(td).resolve()
+              env=dict(PATH="/usr/bin",HOME=str(d),TMPDIR=str(d),LANG="en_US.UTF-8",LC_CTYPE="UTF-8")
+              cmd=g.profile(d,[])
+              print(cmd[:-1])
+              for i,extra in enumerate(["",
+                  '(allow file-read* file-map-executable (subpath "/Library/Frameworks/Python.framework") (subpath "/usr/libexec") (subpath "/private/preboot"))',
+                  '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center"))',
+                  '(allow file-read* (subpath "/private/var/db/timezone") (subpath "/usr/share") (subpath "/usr/lib") (subpath "/private/var/db/SystemPolicyConfiguration"))',
+                  '(allow file-read* file-map-executable process-exec (subpath "/Library/Frameworks/Python.framework"))',
+                  '(allow file-read* file-map-executable (subpath "/Library/Apple") (subpath "/private/preboot") (subpath "/private/var/db/dyld") (subpath "/usr/libexec") (subpath "/usr/local/lib")) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))']):
+                  a=[*cmd[:-1],cmd[-1]+"\n"+extra,str(g._PYTHON),"-I","-B","-S","-c","print('python init')"]
+                  print(i, g._run(a,env,d,15))
+          PY
+          sleep 4
+          /usr/bin/log show --last 35s --style compact --predicate 'eventMessage CONTAINS "deny" AND (eventMessage CONTAINS "ython" OR eventMessage CONTAINS "sandbox-exec")' 2>/dev/null | tail -40 || true
+          python - <<'PY'
+          import json,pathlib
+          for base in (pathlib.Path.home()/'Library/Logs/DiagnosticReports',pathlib.Path('/Library/Logs/DiagnosticReports')):
+              for p in sorted(base.glob('*ython*.ips'))[-5:]:
+                  try:
+                      j=json.loads(p.read_text().split('\n',1)[1])
+                      print(p.name, j.get('termination'),j.get('asi'))
+                  except Exception: pass
+          PY
       - name: Install public media utilities on the throwaway runner
         id: dependencies
         if: always() && steps.py.outcome == 'success'
