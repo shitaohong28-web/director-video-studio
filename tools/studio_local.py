@@ -84,6 +84,12 @@ def main():
     p.add_argument('component', choices=list(ENTRIES), nargs='?')
     p.add_argument('args', nargs=argparse.REMAINDER)
     a=p.parse_args()
+    if sys.platform == "darwin":
+        from studio_mac_guard import launch
+        def mark_attempt():
+            global _launch_attempted
+            _launch_attempted=True
+        return launch(a, mark_attempt)
     if a.component=='media-demo':
         if a.media or a.write_job or a.args or a.revoke:
             raise ValueError('media-demo only accepts synthetic input: omit --media, --write-job and component arguments')

@@ -144,7 +144,7 @@ def prepare(media,out,job=None,subtitles=None,chapters=None,focus=(),interval=30
         raw=local_file(material_source)
         plan,audit=bound_inputs(raw,media)
         identity.update(plan_sha256=audit['draft_sha256'],material_report_sha256=audit['preview_report_sha256'],
-                        material_source_sha256=audit['source_sha256'])
+                        material_source_sha256=audit['source_sha256'], material_cut_audit_sha256=digest(audit))
     existing=out/'package.json'
     if existing.exists():
         prior=read(existing)

@@ -79,7 +79,8 @@ def metadata_write_scope(job, operation, *, creative_history=None):
         allowed.update({'DIRECTOR_DECISION.json', creative_history.relative_to(job).as_posix()})
     elif operation == Operation.CANDIDATE_FREEZE:
         allowed.update({'STATE.json','QA.json','cache/chunks/manifest.json','qa/final_freeze.json',
-                        'qa/final_freeze_intent.json','FINAL_MASTER.mp4','delivery_report.md'})
+                        'qa/final_freeze_intent.json','FINAL_MASTER.mp4','delivery_report.md',
+                        'delivery_manifest.json'})
     elif operation not in {Operation.REVIEW_DECISION,Operation.CANDIDATE_APPROVE}:
         raise ValueError('SCOPED_REVISION_WRITE_BLOCKED: invalid metadata operation')
     scope = _metadata.set((job,operation,authority,allowed))

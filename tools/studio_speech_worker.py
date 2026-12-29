@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import wave
 
 import studio_agent as bridge
@@ -224,14 +225,20 @@ def recognize(media, out, runtime, language, expected):
         levels, duration = _read_levels(wav)
         # The model lives beside this per-user site. Relative ASCII paths
         # avoid a legacy Windows parser opening a non-ASCII profile by bytes.
-        rel = os.path.relpath(runtime / MODEL, out)
         spec = packages()
-        if (_digest(runtime / CLI) != spec["cli"]["files"]["whisper-cli.exe"] or
-                _digest(runtime / MODEL) != spec["model"]["sha256"]):
+        if sys.platform == "darwin":
+            cli = Path(os.environ["VIDEO_WHISPER_CLI"])
+            model = Path(os.environ["VIDEO_WHISPER_MODEL"])
+            expected_cli = os.environ["VIDEO_MAC_CLI_HASH"]
+        else:
+            cli, model = runtime / CLI, runtime / MODEL
+            expected_cli = spec["cli"]["files"]["whisper-cli.exe"]
+        rel = os.path.relpath(model, out)
+        if _digest(cli) != expected_cli or _digest(model) != spec["model"]["sha256"]:
             raise ValueError("SPEECH_HASH_MISMATCH")
         hint = (["--prompt", "这是一段用简体中文记录的普通话访谈。"]
                 if language == "zh" else [])
-        _run([str(runtime / CLI), "-m", rel, "-f", "audio.wav", "-l", language, *hint,
+        _run([str(cli), "-m", rel, "-f", "audio.wav", "-l", language, *hint,
               "-t", os.environ["VIDEO_WHISPER_THREADS"], "-ng", "-ojf", "-ml", "42", "-sow",
               "-of", "recognized"], out, int(os.environ["VIDEO_ASR_TIMEOUT"]), "SPEECH_ENGINE_FAILED")
         data = bridge._decode(bridge._read(decoded, 128 * 1024**2))
