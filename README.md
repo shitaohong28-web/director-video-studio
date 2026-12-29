@@ -118,7 +118,7 @@ Write-Output $out
 - 完整运行时可执行 [合成媒体自检](DEPENDENCIES.md#完整媒体自检)，查看实际渲染前后的时间线、缓存复用和复检证据。示例不会创建可发布成片。
 - 在启用原生 Agent 的工作区，Director 按 [项目约定](AGENTS.md) 主控。用 `preview-review` 生成只读审片任务后，协调器分两次派给独立 Reviewer。任务就绪、Agent 已执行、技术检查通过和本人批准分别记录。普通 Python 脚本不会启动或冒充真实 Agent。
 - 审片证据留在本机。独立 Agent 只接收限定文字摘要、测量结果和文件标识，可能含少量对白摘录。没有相应授权时请只运行本地工具。封存初评后才提供原片时间映射。网页和自动检查均无权批准 FINAL。
-- [开发与发布核对](RELEASE_CHECKLIST.md) 包含源码自测和公开范围验证。Windows 已做本机验证，macOS、Linux 和不同机器上的运行时兼容性尚未全面验证。
+- [开发与发布核对](RELEASE_CHECKLIST.md) 包含源码自测和公开范围验证。Windows x64 做过本机试剪。Intel Mac 和 Apple 芯片 Mac 已分别跑通合成片选段、试剪、技术审片与时间线导出，详见 [Mac 使用说明](MACOS.md)。Linux 桌面版尚未提供。
 
 ## 核对剪口和来源
 

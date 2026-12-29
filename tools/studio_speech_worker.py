@@ -236,12 +236,16 @@ def recognize(media, out, runtime, language, expected):
         rel = os.path.relpath(model, out)
         if _digest(cli) != expected_cli or _digest(model) != spec["model"]["sha256"]:
             raise ValueError("SPEECH_HASH_MISMATCH")
-        hint = (["--prompt", "这是一段用简体中文记录的普通话访谈。"]
-                if language == "zh" else [])
-        _run([str(cli), "-m", rel, "-f", "audio.wav", "-l", language, *hint,
-              "-t", os.environ["VIDEO_WHISPER_THREADS"], "-ng", "-ojf", "-ml", "42", "-sow",
-              "-of", "recognized"], out, int(os.environ["VIDEO_ASR_TIMEOUT"]), "SPEECH_ENGINE_FAILED")
-        data = bridge._decode(bridge._read(decoded, 128 * 1024**2))
+        if sys.platform == "darwin" and os.environ.get("VIDEO_MAC_LIB") == "1":
+            from studio_mac_whisper import transcribe
+            data = transcribe(cli, model, wav, language)
+        else:
+            hint = (["--prompt", "这是一段用简体中文记录的普通话访谈。"]
+                    if language == "zh" else [])
+            _run([str(cli), "-m", rel, "-f", "audio.wav", "-l", language, *hint,
+                  "-t", os.environ["VIDEO_WHISPER_THREADS"], "-ng", "-ojf", "-ml", "42", "-sow",
+                  "-of", "recognized"], out, int(os.environ["VIDEO_ASR_TIMEOUT"]), "SPEECH_ENGINE_FAILED")
+            data = bridge._decode(bridge._read(decoded, 128 * 1024**2))
         if language == "zh" or (language == "auto" and data.get("result", {}).get("language") == "zh"):
             for row in data.get("transcription", []):
                 if isinstance(row.get("text"), str):

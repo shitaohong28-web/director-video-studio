@@ -22,6 +22,8 @@ BREW = (Path("/opt/homebrew"), Path("/usr/local"))
 MODEL = "ggml-small.bin"
 MAC_MODE = "MACOS_LOCAL_SANDBOX_V1"
 MAC_SCOPE = "mac-interview-preview-v1"
+BREW_RELEASE = "7.0.23"
+BREW_PKG = (164782107,"29eee03b68ddb42bac6cb7ae153ed813fd13218b07135ca854c92e5aa17ea582")
 TOOLS = {"ffmpeg": ("ffmpeg-full",), "ffprobe": ("ffmpeg-full",),
          "whisper-cli": ("whisper.cpp", "whisper-cpp")}
 # evermeet.cx is linked by ffmpeg.org. Both ZIPs were verified against the
@@ -172,6 +174,45 @@ def brew_path():
     return None
 
 
+def brew_installer(site, *, confirmed=False):
+    """Fetch and verify the official Apple silicon package. Never run an installer here."""
+    _darwin()
+    if confirmed is not True or os.uname().machine != "arm64":
+        raise ValueError("仅在 Apple 芯片的 Mac 上经本人确认后下载。")
+    import platform
+    major = platform.mac_ver()[0].split(".")[0]
+    if not major.isdigit() or int(major) < 15:
+        raise ValueError("请核对 Homebrew 的系统要求。支持的安装路径需要 macOS 15 或更新版本。")
+    dest = preview._local(site, directory=True).parent.parent / "installers"
+    agent._directory(dest, create=True)
+    preview._local(dest, directory=True)
+    path = dest / ("Homebrew-" + BREW_RELEASE + ".pkg")
+    size, digest = BREW_PKG
+    if not os.path.lexists(path):
+        if shutil.disk_usage(dest).free < size + 64 * 1024**2:
+            raise ValueError("保存 Homebrew 安装包的可用空间不足。")
+        url = "https://github.com/Homebrew/brew/releases/download/" + BREW_RELEASE + "/Homebrew.pkg"
+        with tempfile.TemporaryDirectory(prefix=".pkg-", dir=dest) as d:
+            staged = Path(d) / "download.pkg"
+            subprocess.run(["/usr/bin/curl", "-q", "--fail", "--location", "--proto", "=https",
+                            "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "900",
+                            "--max-filesize", str(size), "--retry", "2", "--output", str(staged), url],
+                           stdin=subprocess.DEVNULL, timeout=1850, check=True)
+            if staged.stat().st_size != size or preview._sha(staged) != digest:
+                raise ValueError("Homebrew 官方安装包未通过校验，未打开。")
+            if not os.path.lexists(path):
+                os.link(staged, path)
+    preview._local(path)
+    if path.stat().st_size != size or preview._sha(path) != digest:
+        raise ValueError("Homebrew 安装包已变化。保留现有文件，请核对来源。")
+    result = subprocess.run(["/usr/sbin/pkgutil","--check-signature",str(path)], timeout=80,
+                            env={"LC_ALL":"C","PATH":"/usr/bin:/bin:/usr/sbin:/sbin"},
+                            stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    if b"Developer ID Installer:" not in result.stdout:
+        raise ValueError("系统未确认 Homebrew 安装包签名，未打开。")
+    return path
+
+
 def find_tool(name):
     """Never take an executable from PATH, a project directory or the selected film."""
     for root in BREW:
@@ -245,7 +286,9 @@ def _video_provider():
 
 def inspect_setup(site, speech=False):
     """The installation plan is local metadata. Never execute the candidate tools here."""
+    from studio_mac_whisper import path_for, ZIP_SIZE
     missing = []
+    library = False
     provider = _video_provider()
     for name in ("ffmpeg", "ffprobe", "whisper-cli"):
         if provider == "intel" and name in INTEL:
@@ -255,6 +298,9 @@ def inspect_setup(site, speech=False):
         try:
             find_tool(name)
         except (ValueError, OSError):
+            if name == "whisper-cli" and intel():
+                library = True
+                continue
             formula = TOOLS[name][0]
             if formula not in missing:
                 missing.append(formula)
@@ -264,17 +310,26 @@ def inspect_setup(site, speech=False):
     model_bytes = packages()["model"]["size"] if speech and not model_path(site).is_file() else 0
     return {"formulas": missing, "brew_found": bool(brew_path()), "model_bytes": model_bytes,
             "intel_bytes": static_bytes, "video_provider": provider,
+            "whisper_library": library,
+            "library_bytes": ZIP_SIZE if library and not os.path.lexists(path_for(site)) else 0,
             "speech": speech, "sandbox_present": Path("/usr/bin/sandbox-exec").is_file()}
 
 
-def _manifest(site, speech, provider=None):
+def _manifest(site, speech, provider=None, *, library=False):
     files = {}
     provider = provider or _video_provider()
     if provider not in ("intel", "brew") or (provider == "intel" and not intel()):
         raise ValueError("登记的工具与当前 Mac 架构不符。")
     static = _static_pair(_static_dir(site)) if provider == "intel" else {}
-    for name in ("ffmpeg", "ffprobe", "whisper-cli") if speech else ("ffmpeg", "ffprobe"):
-        path = static.get(name) or find_tool(name)
+    if library and (not speech or not intel()):
+        raise ValueError("语音组件和当前架构不匹配。")
+    engine = "whisper-lib" if library else "whisper-cli"
+    for name in ("ffmpeg", "ffprobe", engine) if speech else ("ffmpeg", "ffprobe"):
+        if name == "whisper-lib":
+            from studio_mac_whisper import check, path_for
+            path = check(preview._local(path_for(site)))
+        else:
+            path = static.get(name) or find_tool(name)
         files[name] = {"path": str(path), "sha256": preview._sha(path)}
     if Path(files["ffmpeg"]["path"]).parent != Path(files["ffprobe"]["path"]).parent:
         raise ValueError("FFmpeg 和 ffprobe 不属于同一安装目录。")
@@ -315,7 +370,8 @@ def verify(config, *, speech=False):
     # can be chosen on the next explicit configuration, never during an edit.
     provider = "intel" if manifest["files"]["ffmpeg"]["path"] == str(_static_dir(site) / "ffmpeg") else "brew"
     if (doc != _configuration(site, manifest) or data != _encoded(manifest)
-            or data != _encoded(_manifest(site, has_speech, provider))):
+            or data != _encoded(_manifest(site, has_speech, provider,
+                                          library="whisper-lib" in manifest["files"]))):
         raise ValueError("工具版本、配置或校验值已变化，请重新确认配置。")
     if speech and not has_speech:
         raise ValueError("请先启用本机语音识别。")
@@ -369,8 +425,11 @@ def install(site, plan, *, confirmed=False, model=None, offline=False):
     if plan["speech"]:
         if offline and model is None and not model_path(site).is_file():
             raise ValueError("请提供离线模型文件。")
+        if plan.get("whisper_library"):
+            import studio_mac_whisper
+            studio_mac_whisper.install(site, offline=offline)
         _get_model(site, source=model)
-    manifest = _manifest(site, plan["speech"], plan.get("video_provider"))
+    manifest = _manifest(site, plan["speech"], plan.get("video_provider"), library=plan.get("whisper_library", False))
     from studio_mac_guard import doctor
     proof = doctor(site, manifest)
     if proof.get("status") != "PASS":
@@ -379,7 +438,7 @@ def install(site, plan, *, confirmed=False, model=None, offline=False):
         if proof.get("worker_error") == "MAC_FFMPEG_FEATURE_MISSING":
             raise ValueError("当前 FFmpeg 缺少字幕滤镜或 H.264 编码器，请检查完整工具包。")
         if proof.get("worker_error") == "MAC_WHISPER_FEATURE_MISSING":
-            raise ValueError("当前 whisper-cli 不支持带时间的完整转录。请检查 whisper.cpp，或先导入 SRT。")
+            raise ValueError("当前语音组件未通过加载或带时间转录检查。请检查 whisper.cpp，或先导入 SRT。")
         raise ValueError("本机媒体隔离检测未通过，仍可使用文字选段。")
     _register(site, manifest)
     verify(site / "preview.json", speech=plan["speech"])

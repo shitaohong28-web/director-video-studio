@@ -377,8 +377,11 @@ class Window:
         c = self.card("原声 MP4 试剪", "已有登记，使用前会重新核对工具。" if ready else help_text)
         r = self.row(c)
         self.button(r, "配置试剪", lambda: self.configure(False), True)
-        self.button(r, "Homebrew 官网", self.brew)
-        c = self.card("从音视频识别对白", "使用本机 whisper.cpp 和 small 模型。选择已有模型可避免重复下载。")
+        if not mac.intel():
+            self.button(r, "Homebrew 官网", self.brew)
+        asr_help = ("使用 Intel 语音组件，无需编译或安装 Homebrew。" if mac.intel() else
+                    "使用本机 whisper.cpp 和 small 模型。")
+        c = self.card("从音视频识别对白", asr_help + "选择已有模型可避免重复下载。")
         r = self.row(c)
         self.button(r, "配置自动字幕", lambda: self.configure(True))
         self.button(r, "使用已有模型", lambda: self.configure(True, local=True))
@@ -387,6 +390,22 @@ class Window:
     def brew(self):
         if self.msg.askyesno("打开网站", "打开 Homebrew 官方安装说明？请自行核对系统权限和条款。"):
             subprocess.run(["/usr/bin/open", "https://brew.sh/"], check=True)
+
+    def offer_brew(self):
+        if mac.intel():
+            self.note.set("Intel 的试剪和自动字幕无需 Homebrew。请重新检查本机环境。")
+            return
+        note = ("需要 Homebrew 安装视频工具。下载官方 " + mac.BREW_RELEASE
+                + " 安装包（约 157 MiB），校验文件和系统签名后打开？"
+                "这会打开系统安装器，需要你本人确认权限与条款。工作室不会索要密码。")
+        if not self.msg.askyesno("准备 Homebrew", note):
+            self.note.set("未下载 Homebrew。你仍可导入文字稿、比较剪法。")
+            return
+        def launch(pkg):
+            subprocess.run(["/usr/bin/open", str(pkg)], check=True, timeout=15)
+            self.note.set("请在系统安装器完成 Homebrew 安装，再点一次需要的配置按钮。")
+        self.work("正在下载并核验 Homebrew 官方安装包…",
+                  lambda: mac.brew_installer(self.state.site, confirmed=True), launch)
 
     def check(self):
         def verify():
@@ -411,7 +430,7 @@ class Window:
         if not plan["sandbox_present"]:
             raise ValueError("本机缺少系统隔离工具。请使用文字选段。")
         if plan["formulas"] and not plan["brew_found"]:
-            self.note.set("请先按 Homebrew 官网说明安装 Homebrew，再回来配置。")
+            self.offer_brew()
             return
         parts = ["将核对本机程序并测试断网隔离。"]
         if plan["intel_bytes"]:
@@ -419,6 +438,8 @@ class Window:
                          "核对压缩包与程序摘要后保存在工作室目录，不改系统设置。")
         if plan["formulas"]:
             parts.append("通过 Homebrew 安装 " + "、".join(plan["formulas"]) + " 和所需依赖。下载量取决于本机。")
+        if plan["library_bytes"]:
+            parts.append("从 GitHub 的 whisper.cpp 官方发布包下载约 51 MiB 的 Intel 语音组件，仅保存在工作室目录。")
         if speech and plan["model_bytes"]:
             parts.append("从本机复制所选模型。" if local else "从 Hugging Face 下载 Whisper small 模型，约 465 MiB。")
         if not speech and (site / "preview.json").is_file():

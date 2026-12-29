@@ -49,7 +49,7 @@ _BASIC = """(version 1)
 """
 
 
-def profile(output, binaries, *, source=None, model=None, history=None):
+def profile(output, binaries, *, source=None, model=None, history=None, library=None):
     """Paths are literal -D parameters, including quotes, newlines and parentheses."""
     args, lines = [], [_BASIC]
     def rule(cap, selector, p):
@@ -74,6 +74,8 @@ def profile(output, binaries, *, source=None, model=None, history=None):
         executables.add(framework)
     for exe in sorted(executables, key=str):
         rule("allow file-read* file-map-executable process-exec", "literal", exe)
+    if library is not None:
+        rule("allow file-read* file-map-executable", "literal", library)
     for p in (source, model, history):
         if p is not None:
             rule("allow file-read*", "literal", p)
@@ -139,7 +141,10 @@ def _probe_tools(speech):
                                capture_output=True, timeout=35, check=True)
         if marker not in value.stdout.decode("utf-8", "replace"):
             raise ValueError("MAC_FFMPEG_FEATURE_MISSING")
-    if speech:
+    if speech and os.environ.get("VIDEO_MAC_LIB") == "1":
+        from studio_mac_whisper import probe
+        probe(Path(os.environ["VIDEO_WHISPER_CLI"]))
+    elif speech:
         value = subprocess.run([os.environ["VIDEO_WHISPER_CLI"], "--help"],
                                capture_output=True, timeout=35, check=True)
         if b"-ojf" not in value.stdout + value.stderr:
@@ -246,7 +251,11 @@ def run(site, manifest, output, component, args=(), source=None, timeout=180):
     if component not in _ALLOWED or not Path(SB).is_file():
         raise ValueError("MAC_SANDBOX_UNAVAILABLE")
     paths = {k: Path(v["path"]) for k, v in manifest["files"].items()}
-    speech = component in ("transcribe", "doctor") and "whisper-cli" in paths
+    library = paths.pop("whisper-lib", None)
+    speech = component in ("transcribe", "doctor") and ("whisper-cli" in paths or library is not None)
+    if not speech:
+        paths.pop("whisper-cli", None)
+        library = None
     if component == "transcribe" and not speech:
         raise ValueError("MAC_SPEECH_MISSING")
     model = model_path(site) if speech else None
@@ -273,11 +282,14 @@ def run(site, manifest, output, component, args=(), source=None, timeout=180):
     if source:
         env["VIDEO_IMPORT_SOURCE"] = str(source)
     if speech:
-        env.update(VIDEO_WHISPER_MODEL=str(model), VIDEO_WHISPER_CLI=str(paths["whisper-cli"]),
-                   VIDEO_MAC_CLI_HASH=manifest["files"]["whisper-cli"]["sha256"],
+        engine = "whisper-lib" if library else "whisper-cli"
+        if library:
+            env["VIDEO_MAC_LIB"] = "1"
+        env.update(VIDEO_WHISPER_MODEL=str(model), VIDEO_WHISPER_CLI=str(library or paths["whisper-cli"]),
+                   VIDEO_MAC_CLI_HASH=manifest["files"][engine]["sha256"],
                    VIDEO_ASR_TIMEOUT=str(min(1740, timeout)), VIDEO_WHISPER_THREADS="2")
     history = site / "works_index.json" if component == "interview-draft" else None
-    sb = profile(output, paths.values(), source=source, model=model, history=history)
+    sb = profile(output, paths.values(), source=source, model=model, history=history, library=library)
     receipt = {"mode": MAC_MODE, "component": component, "status": "FAIL", "acl_cleanup": "NO_GRANTS",
                "profile_sha256": hashlib.sha256(json.dumps(sb).encode()).hexdigest()}
     with _serial(site), tempfile.NamedTemporaryFile(dir=site, prefix="deny-") as canary:

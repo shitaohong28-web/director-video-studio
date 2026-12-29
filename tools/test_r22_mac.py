@@ -5,11 +5,14 @@ import errno
 import hashlib
 import json
 import os
+import platform
+from types import SimpleNamespace
 from pathlib import Path
 import re
 import sys
 import tempfile
 import unittest
+import wave
 import zipfile
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -22,6 +25,7 @@ import studio_mac as ui
 import studio_mac_guard as guard
 import studio_mac_runtime as mac
 import studio_mac_timeline as timeline
+import studio_mac_whisper as native
 import studio_speech as speech
 
 
@@ -122,8 +126,119 @@ class MacCase(unittest.TestCase):
             self.assertFalse(plan["formulas"])
             self.assertEqual(plan["intel_bytes"], 53006765)
             self.assertFalse(plan["brew_found"])
-            self.assertEqual(mac.inspect_setup(self.site, True)["formulas"], ["whisper.cpp"])
+            with_speech = mac.inspect_setup(self.site, True)
+            self.assertFalse(with_speech["formulas"])
+            self.assertTrue(with_speech["whisper_library"])
+            self.assertEqual(with_speech["library_bytes"], native.ZIP_SIZE)
+            self.assertFalse(plan["whisper_library"])
             run.assert_not_called()
+
+    def test_intel_whisper_offline_never_fetches_or_repairs_damaged_cache(self):
+        with patch.object(mac, "intel", return_value=True), patch.object(native.subprocess,"run") as run:
+            with self.assertRaisesRegex(ValueError, "离线"):
+                native.install(self.site, offline=True)
+            lib = native.path_for(self.site)
+            lib.parent.mkdir()
+            lib.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "SPEECH_HASH_MISMATCH"):
+                native.install(self.site, offline=False)
+            self.assertEqual(lib.read_bytes(), b"changed")
+            run.assert_not_called()
+
+    def test_intel_library_checks_the_archive_member_and_extracted_bytes(self):
+        data = b"inert test fixture"
+        for name, mode, correct in (("unexpected", 0o100755, True), (native.MEMBER, 0o120777, True),
+                                    (native.MEMBER, 0o100755, False), (native.MEMBER, 0o100755, True)):
+            src = self.tmp / "official.zip"
+            dst = self.tmp / ("out" if correct else "damaged")
+            row = zipfile.ZipInfo(name)
+            row.create_system = 3
+            row.external_attr = mode << 16
+            with zipfile.ZipFile(src, "w") as w:
+                w.writestr(row, data)
+                w.writestr("../unwanted", b"skip")
+            with patch.multiple(native, ZIP_SIZE=src.stat().st_size, ZIP_SHA=preview._sha(src), BIN_SIZE=len(data),
+                                BIN_SHA=hashlib.sha256(data).hexdigest() if correct else "1"*64):
+                if name == native.MEMBER and mode == 0o100755 and correct:
+                    native.unpack(src, dst)
+                    self.assertEqual(dst.read_bytes(), data)
+                    dst.chmod(0o600)
+                else:
+                    with self.assertRaisesRegex(ValueError, "SPEECH_HASH_MISMATCH"):
+                        native.unpack(src, dst)
+                self.assertFalse((self.tmp.parent / "unwanted").exists())
+
+    def test_intel_registration_reopens_the_same_engine_even_if_cli_appears(self):
+        self.binaries()
+        lib = native.path_for(self.site)
+        lib.parent.mkdir()
+        lib.write_bytes(b"fixture 1")
+        with patch.object(mac, "intel", return_value=True), patch.object(mac, "_darwin"), \
+                patch.object(mac, "_model_digest", return_value="9"*64), \
+                patch.multiple(native, BIN_SIZE=9, BIN_SHA=preview._sha(lib)):
+            manifest = mac._manifest(self.site, True, "brew", library=True)
+            self.assertEqual(set(manifest["files"]), {"ffmpeg", "ffprobe", "whisper-lib"})
+            mac._register(self.site, manifest)
+            self.assertEqual(mac.verify(self.config, speech=True), manifest)
+            lib.write_bytes(b"fixture 2")
+            with self.assertRaisesRegex(ValueError, "SPEECH_HASH_MISMATCH"):
+                mac.verify(self.config, speech=True)
+
+    def test_intel_read_only_library_cannot_be_used_as_a_program(self):
+        lib = native.path_for(self.site)
+        with patch.object(guard, "BREW", (self.fake,)):
+            args = guard.profile(self.site / "task", [], library=lib)
+        tag, = [x.split("=")[0] for x in args if x.endswith("=" + str(lib))]
+        rules = [s for s in args[-1].splitlines() if '"' + tag + '"' in s]
+        self.assertEqual(rules, ['(allow file-read* file-map-executable (literal (param "' + tag + '")))'])
+
+    def test_intel_transcription_abi_and_audio_conversion(self):
+        self.assertEqual(native.abi(), [48,304,4,28,40,44,72,104,268])
+        path = self.tmp / "audio.wav"
+        for rate in (8000, 16000):
+            with wave.open(str(path), "wb") as f:
+                f.setparams((1,2,rate,0,"NONE","not compressed"))
+                f.writeframes(b"\x00\x80\x00\x40"*160)
+            if rate == 8000:
+                with self.assertRaisesRegex(ValueError, "SPEECH_BAD_TIMING"):
+                    native._samples(path)
+            else:
+                self.assertEqual(list(native._samples(path)), [-1.0, 0.5]*160)
+
+    def test_apple_installer_requires_confirmation_and_the_right_cpu(self):
+        with patch.object(mac, "_darwin"), patch.object(mac.subprocess,"run") as call:
+            with self.assertRaises(ValueError):
+                mac.brew_installer(self.site)
+            with patch.object(mac.os, "uname", return_value=SimpleNamespace(machine="x86_64"), create=True), \
+                    self.assertRaises(ValueError):
+                mac.brew_installer(self.site,confirmed=True)
+            call.assert_not_called()
+
+    def test_apple_installer_is_pinned_before_signature_check_and_never_auto_installed(self):
+        payload = b"synthetic installer"
+        self.enterContext(patch.object(mac,"_darwin"))
+        self.enterContext(patch.object(mac.os,"uname",return_value=SimpleNamespace(machine="arm64"),create=True))
+        self.enterContext(patch.object(platform,"mac_ver",return_value=("15.8",None,None)))
+        self.enterContext(patch.object(mac,"BREW_PKG",(len(payload),hashlib.sha256(payload).hexdigest())))
+        def simulate(cmd, **kwargs):
+            if cmd[0] == "/usr/bin/curl":
+                self.assertTrue(cmd[-1].startswith("https://github.com/Homebrew/brew/releases/download/"))
+                Path(cmd[cmd.index("--output")+1]).write_bytes(payload)
+                return
+            self.assertEqual(cmd[:2],["/usr/sbin/pkgutil","--check-signature"])
+            return SimpleNamespace(stdout=b"Developer ID Installer: example")
+        with patch.object(mac.subprocess,"run",side_effect=simulate) as run:
+            target = mac.brew_installer(self.site,confirmed=True)
+            self.assertEqual(target.read_bytes(),payload)
+            self.assertEqual(mac.brew_installer(self.site,confirmed=True),target)
+            self.assertEqual(run.call_count,3)
+        with patch.object(mac.subprocess,"run",return_value=SimpleNamespace(stdout=b"unsigned")), \
+                self.assertRaisesRegex(ValueError,"签名"):
+            mac.brew_installer(self.site,confirmed=True)
+        target.write_bytes(b"tampered")
+        with patch.object(mac.subprocess,"run") as run, self.assertRaises(ValueError):
+            mac.brew_installer(self.site,confirmed=True)
+        run.assert_not_called()
 
     def test_intel_offline_does_not_download(self):
         plan = dict(self.setup_plan(), intel_bytes=53)

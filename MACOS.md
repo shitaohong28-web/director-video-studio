@@ -16,8 +16,9 @@ Mac 试用版和 Windows 共用选题、A/B 选段、MCP 调用、试剪许可�
 ## 从原片到 MP4
 
 - **已有字幕**　打开「环境配置」，选「配置试剪」。Apple 芯片使用 [Homebrew](https://brew.sh/) 安装或复用 [ffmpeg-full](https://formulae.brew.sh/formula/ffmpeg-full)。需要 libass、H.264 编码和能显示字幕的本机字体。
-- **Intel Mac**　已有可用的 ffmpeg-full 时直接复用。缺少时，会在你确认后从 [Evermeet](https://evermeet.cx/ffmpeg/) 下载两个 Intel 版 9.1 压缩包，共约 53 MB。它是 [FFmpeg 下载页](https://ffmpeg.org/download.html)列出的独立构建源。工作室核对两个 ZIP 与程序各自固定的大小和 SHA-256 后才启用，仅在个人工作室目录保存。试剪不依赖 Homebrew。语音识别另需 whisper.cpp，Intel 上可能需要从源代码编译，可先导入 SRT。
-- **没有字幕**　选「配置自动字幕」会一并准备 FFmpeg、[whisper.cpp](https://formulae.brew.sh/formula/whisper.cpp) 和 small 模型。下载模型约 465 MiB，来源和摘要见 [speech-lock.json](tools/speech-lock.json)。已有对应文件可点「使用已有模型」。只有本人确认后才执行安装或下载，Homebrew 各工具的依赖量另计。无 Homebrew 时按其官网说明自行安装，工作室不会自动执行外部安装脚本。
+- **Apple 芯片**　macOS 15 及以上若缺少 Homebrew，工作室可以在你同意后下载[官方安装包](https://github.com/Homebrew/brew/releases/tag/7.0.23)，核对摘要和系统签名后打开。请亲自完成安装，再回到工作室重新点击配置。已有 Homebrew 可直接复用。各工具和依赖的下载量以本机为准。
+- **Intel Mac**　优先复用已安装的 ffmpeg-full 和 whisper-cli。缺少时，经你确认，从 [Evermeet](https://evermeet.cx/ffmpeg/) 下载 Intel 版 FFmpeg 和 ffprobe 9.1，共约 53 MB。它是 [FFmpeg 下载页](https://ffmpeg.org/download.html)列出的独立构建源。选择自动字幕时另从 [whisper.cpp 官方发布包](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2)下载约 51 MiB，仅提取 macOS 语音库。工作室逐个核对压缩包和目标文件的大小及 SHA-256，保存在用户工作室目录。此路径无需编译或安装 Homebrew。
+- **没有字幕**　选「配置自动字幕」会一并准备 FFmpeg、whisper.cpp 和 small 模型。Apple 芯片通过 [Homebrew](https://formulae.brew.sh/formula/whisper.cpp) 安装语音工具。下载模型约 465 MiB，来源和摘要见 [speech-lock.json](tools/speech-lock.json)。已有对应文件可点「使用已有模型」。只有本人确认后才执行安装或下载。
 - **做试剪**　选择本机单音轨原片，使用「从音视频识别」，或导入与原片同起点的字幕。原片应从零开始、帧率恒定，短边至少 720 像素。先设置目标秒数和可选主题，再比较两版，查看前后问答、遗漏和转场。选定其中一版后，在「试剪与审片」确认本次使用权限和时间轴。输出硬字幕 MP4、SRT、文件摘要和审片页。原片与转录请保存在源码目录之外。
 - **复核与修订**　先按提示回听剪口，再完整观看。普通话识别可能混用繁简，务必核对姓名、数字和否定词。可修订 SRT 的单处文字或重新导入新稿。每次试剪独立保存，修改后重新确认。工作室不会自动批准或发布。
 - **接着在 Final Cut Pro 编辑**　对已核验试剪选择「导出剪辑时间线」。导出的 FCPXML 1.7 引用本机原始 MOV、MP4 或 M4V，按原始帧率保留主轨顺序、入点、出点和原声。请先确认素材时间码从零开始。字幕另存 Interview.srt。时间线包含本机路径，请勿公开上传。此功能只校验 XML 结构和帧时间，尚未在 Final Cut Pro 内完成导入验收，特效和调色不在范围内。

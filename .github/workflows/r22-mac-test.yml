@@ -14,7 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
-      DVS_SOURCE: 0e0db0a72ae94f0a2df95cb6bf5048663432b6bd
+      DVS_SOURCE: 817a99a2ae204a0a3649a7195d6dee59ae2afa03
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'
@@ -77,6 +77,20 @@ jobs:
           /usr/bin/curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 360 --output "$pkg" "$url"
           echo "$sha  $pkg" | /usr/bin/shasum -a 256 -c -
           /usr/sbin/pkgutil --check-signature "$pkg"
+          if [ "$(uname -m)" = arm64 ]; then
+            python -I -B -X utf8 - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0,str(Path('tools').resolve()))
+          import studio_mac_runtime as mac
+          site=mac.site_path()
+          mac.workspace(site)
+          pkg=mac.brew_installer(site,confirmed=True)
+          assert pkg.stat().st_size==mac.BREW_PKG[0]
+          assert pkg==mac.brew_installer(site,confirmed=True)
+          print("HOMEBREW_PACKAGE_VERIFIED",mac.BREW_RELEASE,pkg.stat().st_size)
+          PY
+          fi
       - name: Install public media utilities on the throwaway runner
         id: dependencies
         if: always() && steps.py.outcome == 'success'
@@ -181,6 +195,36 @@ jobs:
           plan=mac.inspect_setup(site,speech=True)
           print(plan, flush=True)
           assert plan["speech"] and set(plan["formulas"]) <= {"whisper.cpp"}
+          if os.uname().machine == "x86_64":
+              assert plan["whisper_library"] and not plan["formulas"]
+              import studio_mac_whisper as native, tempfile, subprocess, zipfile, re
+              original_unpack = native.unpack
+              def compare_with_release(archive, dest):
+                  original_unpack(archive, dest)
+                  with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(archive) as z:
+                      root = Path(tmp)
+                      prefix = native.MEMBER.rsplit("/",1)[0]+"/Headers/"
+                      for member in z.namelist():
+                          if member.startswith(prefix) and re.fullmatch(r"[a-z0-9-]+\.h",member[len(prefix):]):
+                              (root/Path(member).name).write_bytes(z.read(member))
+                      include = '#include "whisper.h"\n#include <stdio.h>\n#include <stddef.h>\n'
+                      fields = ["sizeof(struct whisper_context_params)", "sizeof(struct whisper_full_params)"]
+                      fields += ["offsetof(struct whisper_full_params,"+n+")" for n in ("n_threads","token_timestamps","max_len","split_on_word","initial_prompt","language","vad")]
+                      body = 'int main(void) { printf("' + " ".join(["%zu"]*len(fields)) + '",' + ",".join(fields) + '); return 0; }\n'
+                      (root/"probe.c").write_text(include + body)
+                      subprocess.run(["/usr/bin/clang","-I",tmp,"probe.c","-o","abi"], cwd=tmp, check=True)
+                      offsets = list(map(int,subprocess.check_output([str(root/"abi")]).split()))
+                      print("INTEL_ABI_CHECK", offsets, native.abi(), flush=True)
+                      assert offsets == native.abi()
+              native.unpack = compare_with_release
+          import studio_mac_guard as guard
+          base_run = guard._run
+          def diagnostic(*a, **kw):
+              code,out,err=base_run(*a, **kw)
+              if code:
+                  print("SYNTHETIC_SPEECH_DOCTOR",code,err[-1800:].decode("utf-8","replace"),flush=True)
+              return code,out,err
+          guard._run = diagnostic
           print(mac.install(site,plan,confirmed=True), flush=True)
           wav=(Path(os.environ["RUNNER_TEMP"])/"fixture.wav").resolve()
           fresh=speech.transcribe(work,wav,consent=True,language="en")

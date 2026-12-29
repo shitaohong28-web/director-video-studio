@@ -220,7 +220,11 @@ footer .links{font-size:13px;gap:14px}
           <div><strong>选装自动字幕</strong><small>没有文字稿时选这一项。先配好试剪环境，再加装 Whisper small。原声在本机识别。</small></div>
           <span class="mono">另需 473 MiB</span>
         </div>
-        <p class="note">下载来自 python.org、Gyan.dev 或 GitHub GyanD。选装语音时另从 GitHub ggml-org 和 Hugging Face 获取程序和模型。校验后测试本机工具。第一次试剪或识别还会检查离线隔离。外部客户端和独立审片团队另行配置。</p>
+        <div class="install">
+          <div><strong>选装预览审片</strong><small>试剪已就绪后点「配置审片工具」。与原片对照，再由原生 Codex 主控分派两位审片员。只看本机审片页可跳过。</small></div>
+          <span class="mono">另需 59 MiB</span>
+        </div>
+        <p class="note">下载来自 python.org、Gyan.dev 或 GitHub GyanD。选装语音时另从 GitHub ggml-org 和 Hugging Face 获取程序和模型。预览审片依赖来自 PyPI，支持<a href="./DEPENDENCIES.md#便携版预览审片">离线配置</a>。校验后测试本机工具。第一次试剪或识别还会检查离线隔离。外部客户端和独立审片团队另行配置。</p>
         <details><summary>已有离线 ZIP，或只能用 Setup.cmd</summary>
           <p>将 <code>python-3.14.11-embed-amd64.zip</code> 和 <code>ffmpeg-9.0.2-essentials_build.zip</code> 原样放在同一个本地文件夹。点「从本机 ZIP 配置」并选择该文件夹。工作室源码 ZIP 不能代替这两个工具包。</p>
           <p>在备用控制台 <b>Setup.cmd</b> 中，输入 1 下载试剪工具，2 下载文字工具，3 指定离线文件夹，4 下载试剪与语音工具，5 从离线包配置全部四个文件，0 取消。选 5 时需在两个 ZIP 旁另放 <code>whisper-bin-x64.zip</code> 和 <code>ggml-small.bin</code>。配置后可重新打开 Studio.cmd，或用下方命令生成器。</p>
