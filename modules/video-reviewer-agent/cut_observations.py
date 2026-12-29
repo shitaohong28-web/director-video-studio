@@ -65,9 +65,15 @@ def _activity(vad, left, right):
     return round(160 * coverage_ratio(left, right, vad[2]), 1)
 
 
-def _caption(cues, left, right, before):
-    # The retained timeline can have long pauses. Do not reach through an adjacent cut.
-    nearby = [r for r in cues if r['start'] < right and r['end'] > left]
+def _caption(cues, left, right, before, fps):
+    # Compare half-open frame spans. SRT's millisecond floor can put the
+    # next sentence a fraction of a millisecond before its first video frame.
+    def first_frame(sec):
+        return math.ceil(_number(sec) * float(fps) - 1e-8)
+
+    first, stop = first_frame(left), first_frame(right)
+    nearby = [r for r in cues if r['start'] < right and r['end'] > left
+              and max(first, first_frame(r['start'])) < min(stop, first_frame(r['end']))]
     if not nearby:
         return UNKNOWN
     row = max(nearby, key=lambda r: r['end']) if before else min(nearby, key=lambda r: r['start'])
@@ -144,10 +150,10 @@ def project(audit, cues, visual, audio, *, mapping=None):
         item = dict(join=index, program_sec=at, program_frame=frame, listening_range_sec=[left, right],
                     before=dict(picture=before, rms_dbfs_30ms=_level(levels[2]),
                                 vad_active_ms_160=_activity(vad, max(start, at-.16), at),
-                                caption=_caption(cues, start, at, True)),
+                                caption=_caption(cues, start, at, True, fps)),
                     after=dict(picture=after, rms_dbfs_30ms=_level(levels[4]),
                                vad_active_ms_160=_activity(vad, at, min(end, at+.16)),
-                               caption=_caption(cues, at, end, False)),
+                               caption=_caption(cues, at, end, False, fps)),
                     caption_sample_frames=[_number(f, 0, visual['all_frame_count']-1)
                                            for f in cut['caption_sample_frames'][:6]],
                     short_turns=[dict(start=_number(r['start']), end=_number(r['end']),
@@ -168,7 +174,8 @@ def project(audit, cues, visual, audio, *, mapping=None):
                 basis='Planned preview joins only. Each side uses actual frame PTS and thumbnail luma, '
                       '30 ms preview RMS and a separate 160 ms window for mono RMS, spectral change '
                       'and speech activity (20 ms WebRTC bins). '
-                      'Cue excerpts are untrusted text. Sampled caption frames test ink, not OCR. '
+                      'Cue excerpts use subtitle intervals on the video frame grid and are untrusted text. '
+                      'Sampled caption frames test ink, not OCR. '
                       'UNKNOWN never means silence. No playback, speaker, lip-sync or approval claim.')
 
 

@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
@@ -75,7 +76,8 @@ class MacCase(unittest.TestCase):
         self.assertFalse(target.exists())
 
     def test_check_never_uses_shell_or_model(self):
-        with patch.object(mac, "BREW", (self.fake,)), patch.object(mac.subprocess, "run") as run:
+        with patch.object(mac, "intel", return_value=False), patch.object(mac, "BREW", (self.fake,)), \
+                patch.object(mac.subprocess, "run") as run:
             first = mac.inspect_setup(self.site)
             second = mac.inspect_setup(self.site, speech=True)
             self.assertEqual(first["formulas"], ["ffmpeg-full"])
@@ -83,6 +85,79 @@ class MacCase(unittest.TestCase):
             self.assertEqual(second["formulas"], ["ffmpeg-full", "whisper.cpp"])
             self.assertGreater(second["model_bytes"], 0)
             run.assert_not_called()
+
+    def test_intel_does_not_require_homebrew_for_preview(self):
+        with patch.object(mac, "intel", return_value=True), patch.object(mac, "BREW", (self.fake,)), \
+                patch.object(mac.subprocess, "run") as run:
+            plan = mac.inspect_setup(self.site)
+            self.assertFalse(plan["formulas"])
+            self.assertEqual(plan["intel_bytes"], 53006765)
+            self.assertFalse(plan["brew_found"])
+            self.assertEqual(mac.inspect_setup(self.site, True)["formulas"], ["whisper.cpp"])
+            run.assert_not_called()
+
+    def test_intel_offline_does_not_download(self):
+        plan = dict(self.setup_plan(), intel_bytes=53)
+        with patch.object(mac, "_darwin"), patch.object(mac, "inspect_setup", return_value=plan), \
+                patch.object(mac.subprocess, "run") as run:
+            with self.assertRaises(ValueError):
+                mac.install(self.site, plan, confirmed=True, offline=True)
+            run.assert_not_called()
+
+    def archive(self, name, *, extra=False, mode=0o100755):
+        source = self.tmp / (name + ".zip")
+        payload = ("inert " + name).encode()
+        item = zipfile.ZipInfo(name)
+        item.create_system = 3
+        item.external_attr = mode << 16
+        with zipfile.ZipFile(source, "w") as z:
+            z.writestr(item, payload)
+            if extra:
+                z.writestr("../foreign", b"outside")
+        data = source.read_bytes()
+        return source, (len(data), hashlib.sha256(data).hexdigest(), len(payload), hashlib.sha256(payload).hexdigest())
+
+    def test_untrusted_extra_zip_member_or_link_is_never_extracted(self):
+        for options in (dict(extra=True), dict(mode=0o120777)):
+            archive, spec = self.archive("ffmpeg", **options)
+            with patch.dict(mac.INTEL, ffmpeg=spec), self.assertRaises(ValueError):
+                mac._unpack_tool(archive, self.site, "ffmpeg")
+            self.assertFalse((self.site / "ffmpeg").exists())
+            self.assertFalse((self.site.parent / "foreign").exists())
+
+    def test_intel_pair_rechecks_installed_files_and_requires_exact_archive(self):
+        folder = mac._static_dir(self.site)
+        folder.mkdir()
+        for key in list(mac.INTEL):
+            archive, spec = self.archive(key)
+            with self.assertRaises(ValueError):
+                mac._unpack_tool(archive, folder, key)
+            self.enterContext(patch.dict(mac.INTEL, {key:spec}))
+            mac._unpack_tool(archive, folder, key)
+        if os.name == "nt":
+            # NTFS exposes 0666 for writable files regardless of POSIX chmod.
+            # Exercise the real POSIX execution mode on the Mac host.
+            self.enterContext(patch.object(mac, "_executable", side_effect=lambda p: p.resolve(strict=True)))
+        with patch.object(mac, "intel", return_value=True), patch.object(mac, "find_tool") as fn:
+            self.assertEqual(set(mac._manifest(self.site, False)["files"]), set(mac.INTEL))
+            (folder / "ffprobe").write_bytes(b"replacement")
+            with self.assertRaises(ValueError):
+                mac._manifest(self.site, False)
+            fn.assert_not_called()
+
+    def test_incomplete_download_preserves_existing_configuration(self):
+        self.config.write_bytes(b"previous")
+        source, spec = self.archive("ffmpeg")
+        def download(args, **kwargs):
+            dest = Path(args[args.index("--output")+1])
+            dest.write_bytes(source.read_bytes() if "ffmpeg-9.1" in dest.name else b"partial")
+        with patch.object(mac, "intel", return_value=True), patch.object(mac, "_darwin"), \
+                patch.dict(mac.INTEL, ffmpeg=spec), patch.object(mac.subprocess, "run", side_effect=download), \
+                patch.object(mac.shutil, "disk_usage", return_value=type("Usage", (), {"free":2**30})):
+            with self.assertRaises(ValueError):
+                mac._install_intel(self.site)
+        self.assertFalse(mac._static_dir(self.site).exists())
+        self.assertEqual(self.config.read_bytes(), b"previous")
 
     def test_no_silent_install_or_changed_plan(self):
         with patch.object(mac, "_darwin"), patch.object(mac, "inspect_setup", return_value=self.setup_plan()), \

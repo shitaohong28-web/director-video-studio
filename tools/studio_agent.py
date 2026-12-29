@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import ntpath
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
@@ -213,7 +214,7 @@ def _transcript(root, name):
         # Use the same narrow path language on all hosts, including Windows
         # device names, UNC paths, drive-relative names and alternate streams.
         if name.startswith("~") or any(
-                not s or s != s.strip() or s.endswith(".") or (os.path.isreserved(s) if hasattr(os.path, 'isreserved') else PureWindowsPath(s).is_reserved())
+                not s or s != s.strip() or s.endswith(".") or (ntpath.isreserved(s) if hasattr(ntpath, 'isreserved') else PureWindowsPath(s).is_reserved())
                 or re.search(r'[:*?"<>|]', s) for s in parts):
             _invalid()
         path = root / "inbox"

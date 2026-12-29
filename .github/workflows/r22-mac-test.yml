@@ -10,11 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
-      DVS_SOURCE: efc4342dcb7408d81a00d5b7588e71688a47e2a6
+      DVS_SOURCE: dda0b182c1e51ec678ea130e1930f0ab45019004
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'
@@ -70,8 +70,32 @@ jobs:
         if: always() && steps.py.outcome == 'success'
         shell: bash
         run: |
-          brew install --quiet --force-bottle ffmpeg-full
-          brew list --versions ffmpeg-full
+          set -eu
+          cd 'Studio 测试'
+          if [ "$(uname -m)" = arm64 ]; then
+            brew install --quiet --force-bottle ffmpeg-full
+            brew list --versions ffmpeg-full
+          fi
+          python -I -B -X utf8 - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, str(Path('tools').resolve()))
+          import studio_mac_runtime as mac, studio_mac_guard as guard
+          invoke = guard._run
+          def trace(*args):
+              code, out, err = invoke(*args)
+              if code:
+                  print("Tool diagnostic", code, out[-1200:], err[-2500:])
+              return code, out, err
+          guard._run = trace
+          site = mac.site_path()
+          mac.workspace(site)
+          plan = mac.inspect_setup(site)
+          print(plan)
+          assert not plan['speech'] and not plan['formulas']
+          print(mac.install(site, plan, confirmed=True))
+          PY
+          ./Studio.command --doctor
       - name: Exercise isolated synthetic media, edit, preview, review and receipt
         if: always() && steps.dependencies.outcome == 'success'
         shell: bash

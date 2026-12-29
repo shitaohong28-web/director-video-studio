@@ -92,13 +92,15 @@ def _smoke():
     """Real synthetic trial on the Mac host. No model, download, GUI approval or FINAL."""
     mac._darwin()
     from studio_mac_guard import run
-    with tempfile.TemporaryDirectory(prefix="Director Mac ") as tmp:
-        site = Path(tmp).resolve() / "sites" / "trial"
+    cached = mac.intel() and mac._static_dir(mac.site_path()).is_dir()
+    parent = permit._local(mac.site_path().parent, directory=True) if cached else None
+    with tempfile.TemporaryDirectory(prefix="Director Mac ", dir=parent) as tmp:
+        site = Path(tmp).resolve() if cached else Path(tmp).resolve() / "sites" / "trial"
         workspace = mac.workspace(site)
         result = demo(workspace)
         plan = mac.inspect_setup(site)
-        if plan["formulas"]:
-            raise ValueError("缺少 ffmpeg-full。烟雾测试不会安装软件。")
+        if plan["formulas"] or plan["intel_bytes"]:
+            raise ValueError("请先配置试剪组件。自检不会安装软件。")
         setup = mac.install(site, plan, confirmed=True, offline=True)
         manifest = mac.verify(site / "preview.json")
         fixture = site / "synthetic"
@@ -117,7 +119,11 @@ def _smoke():
                 or verify["status"] != "RECEIPT_MATCH"
                 or not open_output(workspace, view, "review_html").is_file()):
             raise ValueError("MAC_PREVIEW_NOT_VERIFIED")
-        return {"status": "MAC_SMOKE_PASS", "text": result["status"], "setup": setup,
+        from studio_mac_timeline import save
+        timeline = save(workspace, view)
+        if not all((timeline / name).is_file() for name in ("Interview.fcpxml", "Interview.srt")):
+            raise ValueError("MAC_TIMELINE_NOT_VERIFIED")
+        return {"status": "MAC_SMOKE_PASS", "text": result["status"], "setup": setup, "timeline": "FCPXML_SRT",
                 "frames": view["frames"], "technical_review": view["technical_review"],
                 "receipt": verify["status"], "synthetic_only": True, "final": False}
 
@@ -366,8 +372,9 @@ class Window:
         r = self.row(c)
         self.button(r, "检查环境", self.check, True)
         self.button(r, "试用示例", self.example)
-        c = self.card("原声 MP4 试剪", "已有登记，使用前会重新核对工具。" if ready else
-                      "需要 Homebrew 的 ffmpeg-full，包含硬字幕和 H.264 编码。")
+        help_text = ("使用独立的 Intel FFmpeg，试剪可免装 Homebrew。" if mac.intel() else
+                     "需要 Homebrew 的 ffmpeg-full，包含硬字幕和 H.264 编码。")
+        c = self.card("原声 MP4 试剪", "已有登记，使用前会重新核对工具。" if ready else help_text)
         r = self.row(c)
         self.button(r, "配置试剪", lambda: self.configure(False), True)
         self.button(r, "Homebrew 官网", self.brew)
@@ -407,6 +414,9 @@ class Window:
             self.note.set("请先按 Homebrew 官网说明安装 Homebrew，再回来配置。")
             return
         parts = ["将核对本机程序并测试断网隔离。"]
+        if plan["intel_bytes"]:
+            parts.append("从 evermeet.cx 下载 Intel 版 FFmpeg 和 ffprobe 9.1，约 53 MB。"
+                         "核对压缩包与程序摘要后保存在工作室目录，不改系统设置。")
         if plan["formulas"]:
             parts.append("通过 Homebrew 安装 " + "、".join(plan["formulas"]) + " 和所需依赖。下载量取决于本机。")
         if speech and plan["model_bytes"]:

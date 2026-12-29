@@ -10,6 +10,8 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
+import zipfile
 
 import studio_agent as agent
 import studio_agent_preview as preview
@@ -22,6 +24,79 @@ MAC_MODE = "MACOS_LOCAL_SANDBOX_V1"
 MAC_SCOPE = "mac-interview-preview-v1"
 TOOLS = {"ffmpeg": ("ffmpeg-full",), "ffprobe": ("ffmpeg-full",),
          "whisper-cli": ("whisper.cpp", "whisper-cpp")}
+# evermeet.cx is linked by ffmpeg.org. Both ZIPs were verified against the
+# publisher's OpenPGP primary fingerprint 20F6EA3E0CFD6B4C53447A73476C4B611A660874.
+# ZIP length and SHA-256, then unpacked length and SHA-256. Never run the archive.
+INTEL = {
+    "ffmpeg": (26555632, "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",
+               81778888, "1e3026f19f8b8d67c5fa0987aa3bac376d45c7b0e0485dc22515fc011546f8c2"),
+    "ffprobe": (26451133, "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",
+                81576216, "272759075855b9d34a37b60dfef2274f599f12fe97735019aa5c763a2bf89e75"),
+}
+
+
+def intel():
+    return sys.platform == "darwin" and os.uname().machine == "x86_64"
+
+
+def _static_dir(site):
+    return Path(site).parent.parent / "ffmpeg-9.1-intel"
+
+
+def _checked_file(path, size, sha):
+    plain = preview._local(path)
+    if plain.stat().st_size != size or preview._sha(plain) != sha:
+        raise ValueError("Intel 媒体工具校验失败。未启用或替换原文件。")
+    return plain
+
+
+def _static_pair(folder):
+    preview._local(folder, directory=True)
+    if {p.name for p in folder.iterdir()} != set(INTEL):
+        raise ValueError("Intel 媒体目录不完整或包含额外文件，请保留原件并检查。")
+    return {k: _executable(_checked_file(folder / k, *v[2:])) for k, v in INTEL.items()}
+
+
+def _unpack_tool(archive, staged, name):
+    size, digest, raw_size, raw_digest = INTEL[name]
+    _checked_file(archive, size, digest)
+    with zipfile.ZipFile(archive) as z:
+        if z.namelist() != [name]:
+            raise ValueError("Intel 组件文件清单不符。")
+        entry = z.getinfo(name)
+        if entry.file_size != raw_size or entry.external_attr >> 16 != 0o100755:
+            raise ValueError("Intel 组件大小或类型不符。")
+        with z.open(entry) as src, (staged / name).open("xb") as dst:
+            shutil.copyfileobj(src, dst, 1024**2)
+    _checked_file(staged / name, raw_size, raw_digest).chmod(0o700)
+
+
+def _install_intel(site):
+    """Both signed-release tools or neither. No global PATH, installer or package manager."""
+    _darwin()
+    if not intel():
+        raise ValueError("Intel 安装包不能用于此架构。")
+    target = _static_dir(site)
+    if os.path.lexists(target):
+        return _static_pair(target)
+    preview._local(target.parent, directory=True)
+    if shutil.disk_usage(site).free < sum(v[0] + v[2] for v in INTEL.values()) + 64 * 1024**2:
+        raise ValueError("请至少留出 280 MiB 可用空间用于配置试剪。")
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".intel-") as temp:
+        staged = Path(temp) / "bin"
+        staged.mkdir(mode=0o700)
+        for name, row in INTEL.items():
+            archive = Path(temp) / (name + "-9.1.zip")
+            subprocess.run(["/usr/bin/curl", "-q", "--fail", "--location", "--proto", "=https",
+                            "--proto-redir", "=https", "--max-filesize", str(row[0]), "--retry", "2",
+                            "--connect-timeout", "20", "--max-time", "480", "--output", str(archive),
+                            "https://evermeet.cx/ffmpeg/" + archive.name],
+                           cwd=temp, check=True, timeout=1500, stdin=subprocess.DEVNULL)
+            _unpack_tool(archive, staged, name)
+        _static_pair(staged)
+        if not os.path.lexists(target):
+            staged.rename(target)
+    return _static_pair(target)
 
 
 def site_path(home=None):
@@ -160,15 +235,22 @@ def inspect_setup(site, speech=False):
             formula = TOOLS[name][0]
             if formula not in missing:
                 missing.append(formula)
+    static_bytes = 0
+    if intel() and "ffmpeg-full" in missing:
+        missing.remove("ffmpeg-full")
+        if not os.path.lexists(_static_dir(site)):
+            static_bytes = sum(row[0] for row in INTEL.values())
     model_bytes = packages()["model"]["size"] if speech and not model_path(site).is_file() else 0
     return {"formulas": missing, "brew_found": bool(brew_path()), "model_bytes": model_bytes,
+            "intel_bytes": static_bytes,
             "speech": speech, "sandbox_present": Path("/usr/bin/sandbox-exec").is_file()}
 
 
 def _manifest(site, speech):
     files = {}
+    static = _static_pair(_static_dir(site)) if intel() and os.path.lexists(_static_dir(site)) else {}
     for name in ("ffmpeg", "ffprobe", "whisper-cli") if speech else ("ffmpeg", "ffprobe"):
-        path = find_tool(name)
+        path = static.get(name) or find_tool(name)
         files[name] = {"path": str(path), "sha256": preview._sha(path)}
     if Path(files["ffmpeg"]["path"]).parent != Path(files["ffprobe"]["path"]).parent:
         raise ValueError("FFmpeg 和 ffprobe 不属于同一安装目录。")
@@ -245,6 +327,8 @@ def install(site, plan, *, confirmed=False, model=None, offline=False):
         raise ValueError("请重新核对当前安装步骤并确认。")
     if not plan["sandbox_present"]:
         raise ValueError("系统缺少隔离工具，保留文字工作室功能。")
+    if plan.get("intel_bytes") and offline:
+        raise ValueError("离线检查需要先配置 Intel 媒体工具。")
     if plan["formulas"]:
         if offline or not plan["brew_found"]:
             raise ValueError("缺少 Homebrew 或媒体组件，先完成 Homebrew 配置。")
@@ -253,6 +337,8 @@ def install(site, plan, *, confirmed=False, model=None, offline=False):
                    HOMEBREW_NO_INSTALL_CLEANUP="1", HOMEBREW_NO_AUTO_UPDATE="1")
         subprocess.run([str(brew_path()), "install", *plan["formulas"]], cwd=site, check=True,
                        stdin=subprocess.DEVNULL, env=env, timeout=2400)
+    if plan.get("intel_bytes"):
+        _install_intel(site)
     if plan["speech"]:
         if offline and model is None and not model_path(site).is_file():
             raise ValueError("请提供离线模型文件。")

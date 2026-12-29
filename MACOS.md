@@ -15,7 +15,8 @@ Mac 试用版和 Windows 共用选题、A/B 选段、MCP 调用、试剪许可�
 
 ## 从原片到 MP4
 
-- **已有字幕**　打开「环境配置」，选「配置试剪」。使用现有 [Homebrew](https://brew.sh/) 安装或复用 [ffmpeg-full](https://formulae.brew.sh/formula/ffmpeg-full)。需要 libass 的 ass 滤镜、H.264 编码和一套能显示所选文字的本机字体。
+- **已有字幕**　打开「环境配置」，选「配置试剪」。Apple 芯片使用 [Homebrew](https://brew.sh/) 安装或复用 [ffmpeg-full](https://formulae.brew.sh/formula/ffmpeg-full)。需要 libass、H.264 编码和能显示字幕的本机字体。
+- **Intel Mac**　已有可用的 ffmpeg-full 时直接复用。缺少时，会在你确认后从 [Evermeet](https://evermeet.cx/ffmpeg/) 下载两个 Intel 版 9.1 压缩包，共约 53 MB。它是 [FFmpeg 下载页](https://ffmpeg.org/download.html)列出的独立构建源。工作室核对两个 ZIP 与程序各自固定的大小和 SHA-256 后才启用，仅在个人工作室目录保存。试剪不依赖 Homebrew。语音识别另需 whisper.cpp，Intel 上可能需要从源代码编译，可先导入 SRT。
 - **没有字幕**　选「配置自动字幕」会一并准备 FFmpeg、[whisper.cpp](https://formulae.brew.sh/formula/whisper.cpp) 和 small 模型。下载模型约 465 MiB，来源和摘要见 [speech-lock.json](tools/speech-lock.json)。已有对应文件可点「使用已有模型」。只有本人确认后才执行安装或下载，Homebrew 各工具的依赖量另计。无 Homebrew 时按其官网说明自行安装，工作室不会自动执行外部安装脚本。
 - **做试剪**　选择本机单音轨原片，使用「从音视频识别」，或导入与原片同起点的字幕。原片应从零开始、帧率恒定，短边至少 720 像素。先设置目标秒数和可选主题，再比较两版，查看前后问答、遗漏和转场。选定其中一版后，在「试剪与审片」确认本次使用权限和时间轴。输出硬字幕 MP4、SRT、文件摘要和审片页。原片与转录请保存在源码目录之外。
 - **复核与修订**　先按提示回听剪口，再完整观看。普通话识别可能混用繁简，务必核对姓名、数字和否定词。可修订 SRT 的单处文字或重新导入新稿。每次试剪独立保存，修改后重新确认。工作室不会自动批准或发布。
@@ -46,4 +47,4 @@ Mac 试用版和 Windows 共用选题、A/B 选段、MCP 调用、试剪许可�
 | `--self-test` | 在临时目录完成虚构文字稿两版选段和回执核对 |
 | `--window-check` | 在图形会话里构造四个窗口页面，未触发媒体操作 |
 | `--doctor` | 若已配置媒体，复核当前工具、可选模型和隔离状态。NOT_RUN 表示未做媒体自检 |
-| `--mac-smoke` | 仅使用已安装的 ffmpeg-full，在独立临时目录生成虚构原片、跑通试剪和审片页。只允许合成材料，不下载模型，不上传文件，不代表真人审片或真实语音识别通过 |
+| `--mac-smoke` | 用已配置的本机工具，在独立临时目录生成虚构原片、试剪、审片页、FCPXML 与 SRT。只用合成材料，不下载模型，不上传文件。真实对白、人工审片及 Final Cut Pro 实际导入需另行验证 |
