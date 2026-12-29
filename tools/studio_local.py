@@ -136,12 +136,22 @@ def main():
         raise ValueError('Invalid bounded time or memory budget')
     asr=asr_environment(c,a.timeout)
     speech=a.component=='transcribe'
-    preview=a.component=='interview-draft' or speech
+    portable_review = a.component=='preview-review' and config.name=='preview.json' and config.parent.parent.name=='sites'
+    preview=a.component=='interview-draft' or speech or portable_review
     paths,issues=runtime_layout(c,verify_files=not a.isolated_worker,preview=preview)
     if issues:
         raise ValueError(f'{config}: ' + ' | '.join(issues) + ' Run start-studio.ps1 doctor.')
     runtime=paths['installed_runtime']
     vendor=paths.get('reviewer_runtime')
+    if portable_review:
+        from studio_review_runtime import location as review_location, verify as verify_review, check_pair
+        if code != ROOT or 'preview_manifest' not in paths:
+            raise ValueError('REVIEW_SITE_INVALID')
+        vendor=review_location(config,c,worker=a.isolated_worker)
+        if not a.isolated_worker:
+            check_pair(runtime)
+        # Verify again inside the restricted worker before changing its import path.
+        verify_review(vendor,worker=a.isolated_worker)
     lock=paths['heavy_lock']
     whisper=absolute_path(c,'whisper_runtime') or runtime/'whisper'
     if speech:
@@ -174,8 +184,10 @@ def main():
             for key in ('VIDEO_OVS_NODE','VIDEO_OVS_CLI','VIDEO_OVS_PRELOAD','VIDEO_REVIEWER_RUNTIME',
                         'VIDEO_WHISPER_CLI','VIDEO_WHISPER_MODEL','VIDEO_ASR_WORK_ROOT'):
                 os.environ.pop(key,None)
-        elif vendor:
+        if vendor:
             os.environ['VIDEO_REVIEWER_RUNTIME']=str(vendor)
+        if portable_review:
+            os.environ['OPENBLAS_NUM_THREADS']='1'
         # Reviewer output for a task stays in the same explicit write boundary.
         os.environ['VIDEO_REVIEWER_JOBS']=str(output/'reviewer-jobs')
         if a.component=='media-demo':
@@ -185,7 +197,7 @@ def main():
                 Path(os.environ[key]).mkdir(exist_ok=True)
         os.environ['VIDEO_SOURCE_REVIEW_ROOT']=str(output/'reviewer-jobs')
         os.environ['VIDEO_SOURCE_REGISTRY']=str(output/'source_registry.json')
-        if speech or a.component=='media-demo':
+        if speech or portable_review or a.component=='media-demo':
             os.environ.pop('VIDEO_SOURCE_REGISTRY_FALLBACK',None)
         elif c.get('source_registry'):
             os.environ['VIDEO_SOURCE_REGISTRY_FALLBACK']=c['source_registry']
@@ -257,7 +269,7 @@ def main():
         '--cwd',str(code),'--timeout',str(a.timeout),'--memory-mib',str(a.memory_mib)]
     if vendor: command+=['--read-tree',str(vendor/'vendor')]
     if scratch: command+=['--write-tree',str(scratch)]
-    if not speech:
+    if not speech and not portable_review:
         # Grant only the selected profile and its applicable rule packs, never all memory/assets.
         from studio_profiles import selected, read as profile_read, confined
         if a.component=='media-demo':
@@ -277,9 +289,9 @@ def main():
             for item in profile_read(current).get('rule_index',[]):
                 if item['id'] in needed: command+=['--read',str(confined(profile_home(),item['path']))]
     if (not preview or speech) and whisper.is_dir(): command+=['--read-tree',str(whisper)]
-    if vendor and (vendor/'vlm-policy.json').is_file(): command+=['--read',str(vendor/'vlm-policy.json')]
+    if vendor and not portable_review and (vendor/'vlm-policy.json').is_file(): command+=['--read',str(vendor/'vlm-policy.json')]
     registry=Path(c['source_registry']) if c.get('source_registry') else None
-    if not speech and a.component!='media-demo' and registry and registry.is_file(): command+=['--read',str(registry)]
+    if not speech and not portable_review and a.component!='media-demo' and registry and registry.is_file(): command+=['--read',str(registry)]
     for raw in a.write_job:
         job=Path(raw).resolve(strict=True)
         manifest=job/'job_manifest.json'

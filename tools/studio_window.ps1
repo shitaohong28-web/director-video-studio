@@ -118,6 +118,18 @@ $Markup = @'
       </Border>
       <Border Style="{StaticResource Card}">
        <StackPanel>
+        <TextBlock Text="预览审片　·　选装" Style="{StaticResource H2}"/>
+        <TextBlock Text="先配置试剪。由 Codex 调用本机工具对照原片，独立审片员复核剪口与低声接话。安装不读取素材。" Style="{StaticResource Copy}"/>
+        <WrapPanel>
+         <Button x:Name="InstallReview" Content="配置审片工具…"/>
+         <Button x:Name="OfflineReview" Content="从离线包配置"/>
+         <Button x:Name="CheckReview" Content="检查审片工具"/>
+         <TextBlock x:Name="ReviewStatus" Text="四个组件　/　约 59 MiB" Foreground="#496860" FontSize="14"/>
+        </WrapPanel>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
         <TextBlock Text="只做文字选段" Style="{StaticResource H2}"/>
         <TextBlock Text="导入带时间码的文字稿，比较两版方案。可随时补装试剪工具。" Style="{StaticResource Copy}"/>
         <WrapPanel><Button x:Name="InstallText" Content="下载并配置文字环境"/><Button x:Name="OfflineText" Content="使用本机 Python ZIP"/><TextBlock x:Name="TextCost" Text="Python    /    约 13 MiB" Foreground="#496860"/></WrapPanel>
@@ -349,6 +361,7 @@ function Update-StudioActions {
     $UI.InstallText.Content=if($ready){'复核文字工具'}else{'下载并配置文字环境'}
     $UI.TextCost.Text=if($ready){'文字工具已配置'}else{'Python    /    约 13 MiB'}
     $UI.InstallSpeech.Content=if($ready -and $State.SpeechReady){'复核自动字幕…'}else{'选装自动字幕…'}
+    foreach($name in @('InstallReview','OfflineReview','CheckReview')) {$UI[$name].IsEnabled=$ready -and $State.Media}
     $planned = $null -ne $State.Plan -and $State.Plan.status -eq 'PROPOSALS_READY'
     $UI.CheckInstall.IsEnabled=$null -ne $State.Layout -and (
         [IO.File]::Exists($State.Layout.text) -or [IO.File]::Exists($State.Layout.preview))
@@ -546,6 +559,12 @@ function Complete-StudioTask([string]$Kind, $Result) {
             $notice=if($Result.speech_package -eq 'REPAIRED_WITH_BACKUP'){'自动字幕已修复。旧组件保留在工具目录中的 .backup 备份里。'}else{'安装和本机工具调用已通过。可直接开始选段，或接入已有的 Agent。'}
             Set-StudioHealth $Result $notice
         }
+        'review-tools' {
+            if ($Result.status -ne 'REVIEW_TOOLS_READY' -or $Result.preview_only -ne $true -or
+                $Result.human_approval -ne $false -or $Result.independent_review_completed -ne $false) {throw 'review-tools'}
+            $UI.ReviewStatus.Text='已验证四个组件'
+            Show-StudioStatus '预览审片工具已就绪。生成试剪后，在 Codex 中指定原片和预览来发起独立审片。'
+        }
         'check' {
             if ($Result.status -ne 'MCP_OK') {throw 'check'}
             Set-StudioHealth $Result ('本机 MCP 已连接，发现 '+$Result.tools.Count+' 个工具。外部客户端仍需自行启用和授权。')
@@ -683,6 +702,11 @@ function Complete-StudioTask([string]$Kind, $Result) {
     }
 }
 function Explain-StudioFailure($Code, $Result) {
+    if ($Code -match 'REVIEW_PREVIEW_REQUIRED|REVIEW_SITE_INVALID') {return '请在同一工作室副本中先配置试剪环境，然后再安装审片工具。'}
+    if ($Code -match 'REVIEW_SETUP_REQUIRED') {return '尚未安装，请选择「配置审片工具」或离线包。'}
+    if ($Code -match 'REVIEW_SETUP_BUSY') {return '另一个窗口正在配置审片工具，请在它结束后重新检查。'}
+    if ($Code -match 'REVIEW_NATIVE_RUNTIME_UNAVAILABLE') {return '审片组件未通过本机功能检查。请核对 Windows x64 和系统运行库，见 DEPENDENCIES.md。'}
+    if ($Code -match 'REVIEW_OFFLINE_INCOMPLETE|REVIEW_CHECKSUM_MISMATCH|REVIEW_PATH_OR_PACKAGE_INVALID') {return '请按 review-lock.json 核对四个原版 whl 文件，使用本机普通目录。现有文件已保留。'}
     if ($Code -match 'PERSISTENT_ACL_REQUIRED') {return '媒体隔离需要能保存文件权限的本地磁盘。请将源码和安装目录放到 NTFS 盘，或只配置文字选段。'}
     if ($Code -match 'PARTIAL_HASH_MISMATCH') {return '续传文件已保留，校验未通过。请重新选择同一下载选项，核对后可将坏件另存。'}
     if ($Code -match 'SETUP_PLAN_CHANGED') {return '工具或缓存发生变化。请重新检查安装清单并确认。'}
@@ -762,6 +786,7 @@ function Receive-StudioResult {
             Show-StudioStatus ($tip+'  ['+$reason+']') -Problem
             $UI.Message.ToolTip=($tip+[Environment]::NewLine+$clue).Trim()
             if($task.Kind -eq 'setup') {$recover=$true}
+            if($task.Kind -eq 'review-tools') {$UI.ReviewStatus.Text='未通过检查'}
             if($task.Kind -eq 'check') {$State.Ready=$false;$State.Media=$false;$State.SpeechReady=$false;Reset-StudioConsent}
         } elseif ($task.Kind -eq 'setup-plan') {
             $confirmed=Confirm-StudioInstall $result
@@ -966,6 +991,14 @@ $UI.GoPreview.Add_Click({Set-StudioPage Preview})
 $UI.InstallText.Add_Click({Start-StudioInstall Text})
 $UI.InstallMedia.Add_Click({Start-StudioInstall Preview})
 $UI.InstallSpeech.Add_Click({Start-StudioInstall Speech})
+$UI.InstallReview.Add_Click({
+    $note='将从 PyPI 下载固定版本的 NumPy、Pillow、OpenCV 和 WebRTC VAD，最多约 59 MiB。另需约 185 MiB 安装空间。校验通过的本机组件会直接复用。只配置便携目录，不会读取或发送素材。继续吗？'
+    if(Request-StudioInstallDecision $note '配置预览审片工具'){
+        Start-StudioTask 'review-tools' @('portable','review-setup','--download') '正在验证或下载四个审片组件，中断后可续传…'
+    }
+})
+$UI.CheckReview.Add_Click({Start-StudioTask 'review-tools' @('portable','review-setup','--check') '正在离线校验审片组件和运行库…'})
+$UI.OfflineReview.Add_Click({Select-StudioPackages Review})
 function Select-StudioPackages([string]$Mode) {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog=New-Object Windows.Forms.FolderBrowserDialog
@@ -974,8 +1007,13 @@ function Select-StudioPackages([string]$Mode) {
         'Text' {'选择 Python 原始 ZIP 所在的本机文件夹'}
         'Preview' {'选择 Python 和 FFmpeg 原始 ZIP 所在的本机文件夹，可复用已装组件'}
         'Speech' {'选择 Python、FFmpeg、Whisper 的 ZIP 和 ggml-small.bin 所在的本机目录，可复用已装组件'}
+        'Review' {'选择包含 review-lock.json 所列四个 .whl 的本机目录'}
     }
-    try {if($dialog.ShowDialog() -eq 'OK'){Start-StudioInstall $Mode $dialog.SelectedPath}}
+    try {if($dialog.ShowDialog() -eq 'OK'){
+        if ($Mode -eq 'Review') {
+            Start-StudioTask 'review-tools' @('portable','review-setup','--cache',$dialog.SelectedPath) '正在离线安装并校验审片组件…'
+        } else {Start-StudioInstall $Mode $dialog.SelectedPath}
+    }}
     finally {$dialog.Dispose()}
 }
 $UI.InstallOffline.Add_Click({Select-StudioPackages Preview})

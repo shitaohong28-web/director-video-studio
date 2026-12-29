@@ -73,6 +73,7 @@ FILES += ['tools/studio_episode_view.py','tools/check_episode_context.mjs']
 FILES += ['Studio.command','MACOS.md','tools/studio_mac.py','tools/studio_mac_runtime.py',
           'tools/studio_mac_guard.py','tools/studio_mac_timeline.py','tools/test_r22_mac.py',
           'tools/test_r22_edit.py','tools/test_r22_review.py','modules/video-reviewer-agent/cut_observations.py']
+FILES += ['tools/studio_review_runtime.py','tools/review-lock.json','tools/test_r22_review_install.py']
 PUBLIC_NAMES={'README.public.md':'README.md','public.gitignore':'.gitignore'}
 DIRS=[]  # New files require explicit source review; never recursively export user additions.
 ALLOWED_SUFFIX={'.py','.json','.md','.toml','.mjs','.ps1','.html','.css','.js'}

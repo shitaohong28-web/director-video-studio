@@ -51,6 +51,12 @@ if ($Portable) {
             inbox=Join-Path $Layout.workspace 'inbox'; runs=Join-Path $Layout.workspace 'runs'} | ConvertTo-Json
         exit 0
     }
+    if ($ForwardArgs[0] -in @('review-setup','review-start','review-task')) {
+        if ($Cfg -ne $Layout.preview) { throw 'REVIEW_PREVIEW_REQUIRED: configure the interview preview first.' }
+        $Review = Join-Path $PSScriptRoot 'tools\studio_review_runtime.py'
+        & $env:VIDEO_DIRECTOR_PYTHON -B -E -s -X utf8 $Review $Cfg @ForwardArgs
+        exit $LASTEXITCODE
+    }
     if ($ForwardArgs[0] -eq 'transcribe') {
         $Transcribe = Join-Path $PSScriptRoot 'tools\studio_speech.py'
         $Options = @($ForwardArgs | Select-Object -Skip 1)

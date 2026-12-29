@@ -13,7 +13,11 @@ def local_numpy():
     vendor=Path(os.environ.get('VIDEO_REVIEWER_RUNTIME', str(Path(__file__).resolve().parent/'runtime')))/'vendor'
     if (vendor/'numpy').is_dir(): sys.path.insert(0,str(vendor))
     import numpy as np
-    if (vendor/'numpy').is_dir() and np.__version__!='2.2.6': raise RuntimeError('Reviewer NumPy already loaded from another runtime; start a fresh isolated Reviewer Python process')
+    if (vendor/'numpy').is_dir():
+        portable = vendor.parent.name == 'review-win-amd64-314-v1' and sys.version_info[:2] == (3,14)
+        if (np.__version__ != ('2.6.0' if portable else '2.2.6')
+                or not Path(np.__file__).resolve().is_relative_to((vendor/'numpy').resolve())):
+            raise RuntimeError('Reviewer NumPy already loaded from another runtime; start a fresh isolated Reviewer Python process')
     return np
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def read(p): return json.loads(Path(p).read_text(encoding='utf-8-sig'))

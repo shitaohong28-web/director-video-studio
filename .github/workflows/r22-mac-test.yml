@@ -14,7 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
-      DVS_SOURCE: a8522bfde5cb1e5df376d723eb13b6ee0b3c6dad
+      DVS_SOURCE: 0e0db0a72ae94f0a2df95cb6bf5048663432b6bd
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'
@@ -64,7 +64,19 @@ jobs:
           set -eu
           cd 'Studio 测试'
           export PYTHONPATH="$PWD/tools:$PWD/modules/video-director-agent:$PWD/modules/video-reviewer-agent"
-          python -B -X utf8 -m unittest -v test_r22_mac test_r22_review test_r22_edit
+          python -B -X utf8 -m unittest -v test_r22_mac test_r22_review test_r22_edit test_r22_review_install
+      - name: Check universal installer bytes and Apple package signature without installing
+        shell: bash
+        run: |
+          set -eu
+          cd 'Studio 测试'
+          pkg="$RUNNER_TEMP/python-universal.pkg"
+          url=$(sed -n "s/^    url='\\(.*\\)'$/\\1/p" Studio.command)
+          sha=$(sed -n "s/^    digest='\\(.*\\)'$/\\1/p" Studio.command)
+          [[ "$url" = https://www.python.org/ftp/python/* ]]
+          /usr/bin/curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 360 --output "$pkg" "$url"
+          echo "$sha  $pkg" | /usr/bin/shasum -a 256 -c -
+          /usr/sbin/pkgutil --check-signature "$pkg"
       - name: Install public media utilities on the throwaway runner
         id: dependencies
         if: always() && steps.py.outcome == 'success'
@@ -74,10 +86,6 @@ jobs:
         run: |
           set -eu
           cd 'Studio 测试'
-          if [ "$(uname -m)" = arm64 ]; then
-            brew install --quiet --force-bottle ffmpeg-full
-            brew list --versions ffmpeg-full
-          fi
           "$DVS_MAC_PYTHON" -I -B -X utf8 - <<'PY'
           from pathlib import Path
           import sys
@@ -94,7 +102,7 @@ jobs:
           mac.workspace(site)
           plan = mac.inspect_setup(site)
           print(plan)
-          assert not plan['speech'] and not plan['formulas']
+          assert not plan['speech'] and set(plan['formulas']) <= {'ffmpeg-full'}
           print(mac.install(site, plan, confirmed=True))
           PY
           ./Studio.command --doctor
@@ -153,3 +161,35 @@ jobs:
           studio_mac._smoke()
           PY
           exit 1
+      - name: Exercise optional local speech recognition with a synthetic test sentence
+        if: always() && steps.dependencies.outcome == 'success'
+        shell: bash
+        env:
+          DVS_MAC_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: |
+          set -eu
+          cd 'Studio 测试'
+          /usr/bin/say -r 145 -o "$RUNNER_TEMP/fixture.aiff" 'When the river flooded our street, we moved the camera to the old bridge. We waited for the morning light. That was the beginning of our documentary.'
+          /usr/bin/afconvert -d LEI16@16000 -f WAVE "$RUNNER_TEMP/fixture.aiff" "$RUNNER_TEMP/fixture.wav"
+          "$DVS_MAC_PYTHON" -I -B -X utf8 - <<'PY'
+          from pathlib import Path
+          import os,sys,json
+          sys.path.insert(0,str(Path('tools').resolve()))
+          import studio_mac_runtime as mac, studio_speech as speech
+          site=mac.site_path()
+          work=mac.workspace(site)
+          plan=mac.inspect_setup(site,speech=True)
+          print(plan, flush=True)
+          assert plan["speech"] and set(plan["formulas"]) <= {"whisper.cpp"}
+          print(mac.install(site,plan,confirmed=True), flush=True)
+          wav=(Path(os.environ["RUNNER_TEMP"])/"fixture.wav").resolve()
+          fresh=speech.transcribe(work,wav,consent=True,language="en")
+          warm=speech.transcribe(work,wav,consent=True,language="en")
+          assert fresh["cache"]=="MISS" and warm["cache"]=="HIT"
+          assert fresh["archive"]==warm["archive"] and fresh["status"]=="TRANSCRIPT_READY"
+          text=Path(fresh["archive"]).read_text("utf-8").lower()
+          matches=sum(n in text for n in ("river","camera","bridge","morning","documentary"))
+          print("MAC_SPEECH_CHECK",fresh["cues"],matches,fresh["acl_cleanup"],warm["cache"])
+          assert fresh["cues"]>0 and matches>=3 and not fresh["human_approval"] and not fresh["final"]
+          PY
+          ./Studio.command --doctor
