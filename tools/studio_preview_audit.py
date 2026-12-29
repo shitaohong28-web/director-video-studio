@@ -12,7 +12,8 @@ import cut_continuity
 import editorial_auto_review as engine
 import video_workflow as wf
 
-VERSION = "material-preview-v2"
+LEGACY = "material-preview-v2"
+VERSION = "material-preview-v3"
 WIDTH, HEIGHT, TOP = 32, 18, 13
 RATE, STEP = 8000, 2000
 
@@ -92,7 +93,11 @@ def audio_trace(source, movie, runs, fps):
     from t19_content_sync import _decode_mono_f32_pcm
     require_isolated()
     rows = []
+    joins = []
+    width = RATE * 30 // 1000
+    previous = None
     for first, stop, origin in _audio_spans(runs, fps):
+        tails = ([], [])
         for pos in range(first, stop, RATE*30):
             n = min(RATE*30, stop-pos)
             # Extra samples protect against seek rounding and resampler delay.
@@ -102,11 +107,17 @@ def audio_trace(source, movie, runs, fps):
                 return _decode_mono_f32_pcm(path, start/RATE, (n+RATE//4)/RATE, rate=RATE)[:n]
             src = decode(source, origin+pos-first)
             out = decode(movie, pos)
+            edge = (src, out)
+            if pos == first and previous is not None:
+                joins.append([first, *previous, *(_level(x[:width]) if len(x) >= width else None for x in edge)])
+            tails = tuple((prior + list(chunk[-width:]))[-width:] if len(chunk) == n else []
+                          for prior, chunk in zip(tails, edge))
             for off in range(0, n, STEP):
                 a, b = src[off:off+STEP], out[off:off+STEP]
                 rows.append([pos+off, len(a), len(b), _level(a), _level(b),
                              sum(abs(x) >= .9999 for x in b)])
-    return dict(rate=RATE, step=STEP, units="mono_rms_dbfs", rows=rows)
+        previous = [_level(x) if len(x) == width else None for x in tails]
+    return dict(rate=RATE, step=STEP, units="mono_rms_dbfs", rows=rows, join_edges=joins)
 
 
 def _level_issues(trace, runs, fps, cues):
@@ -247,7 +258,8 @@ def build(plan, report):
     identity = dict(media_sha256=report["video_sha256"], source_sha256=plan["source_hash"],
                     plan_hash=wf.sha256_json(plan))
     movie = identity["media_sha256"]
-    if (report.get("preview_version") != VERSION or report["runs"] != runs
+    version = report.get("preview_version")
+    if (version not in (LEGACY, VERSION) or report["runs"] != runs
             or report.get("kind") != "material_preview" or report.get("status") != "HUMAN_REVIEW_REQUIRED"
             or report.get("human_approval") is not False or report.get("final") is not False
             or plan.get("draft_provenance",{}).get("material_preview_only") is not True
@@ -260,7 +272,7 @@ def build(plan, report):
     audio = validate_measurements(measured,runs,frames,fps,strict=True)
     continuity = _continuity(measured["frame_trace"], runs, plan, fps, frames, identity)
     windows = measured["audio"]["windows"]
-    binding = dict(version=VERSION, candidate_sha256=movie, source_sha256=plan["source_hash"],
+    binding = dict(version=version, candidate_sha256=movie, source_sha256=plan["source_hash"],
                    plan_sha256=report["draft_sha256"], plan_hash=identity["plan_hash"],
                    sample_rate=RATE, search_ms=350, intentional_silence=False)
     sync = _segment_receipt(binding, windows)
@@ -289,6 +301,12 @@ def build(plan, report):
         if b-a < 1-1e-6:
             issues.append(dict(code="BRIEF_CAPTION",severity="WARN",kind="text",program_range_sec=[a,b]))
     issues.extend(_brief_turns(plan,measured["short_turns"],runs,fps))
+    if version == VERSION:
+        import interview_review
+        issues.extend(interview_review.inspect(plan, runs, fps, measured["audio_trace"], cues, RATE))
+        interview_review.annotate_reading(issues, plan, audit)
+    elif "join_edges" in measured["audio_trace"]:
+        raise ValueError("新版剪口证据不能降级为旧版。")
     for row in measured["join_scan"]["advisories"]:
         interval = [round(float(row[k]/fps),3) for k in ("start_frame","end_frame")]
         if not any(i["code"] == row["code"] and i["program_range_sec"] == interval for i in issues):
@@ -311,7 +329,7 @@ def build(plan, report):
         status = "UNKNOWN"
     else:
         status = "REVIEW_ADVISORIES" if warnings else "PASS"
-    return dict(version=VERSION, scope="material_preview_only", status=status, **identity,
+    return dict(version=version, scope="material_preview_only", status=status, **identity,
                 draft_sha256=report["draft_sha256"], srt_sha256=report["srt_sha256"],
                 measurements_sha256=wf.sha256_json(measured), engine_version=engine.VERSION,
                 engine_status=editorial["status"], dimensions=editorial["dimensions"],

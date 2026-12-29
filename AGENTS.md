@@ -24,7 +24,18 @@ Jobs are read only. No automatic publishing, uploads, purchases or model downloa
 
 ## Portable client entry
 
+For macOS, read MACOS.md and launch Studio.command. Use studio_local for
+the two supported macOS interview workers only. Require a live, deny-by-default
+macOS isolation receipt for both parent and child. Fail closed when unavailable.
+Keep the production and native review pipeline on its certified Windows host.
+Never use a Mac receipt in place of Windows AppContainer evidence, or vice versa.
+
 For a user installing on Windows x64, start with Studio.cmd and AGENT_CLIENTS.md.
+For an authorized Windows preview pilot, use portable review-setup --check,
+review-start and review-task as described in DEPENDENCIES.md. Keep both native
+tasks in the original Director session. A ready task is still unreviewed.
+Use only the task prompt, independent context and actual invocation records.
+Never use this path for a production job, approval, revision or distribution.
 For tool-only hosts, use director-video over MCP stdio or the local function
 adapter. Ask for studio_status and studio_demo first. Only plan a transcript the
 operator chose by name in the private inbox. Installing a client, authorizing

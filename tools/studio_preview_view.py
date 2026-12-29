@@ -69,6 +69,11 @@ def subtitle_audit(plan, fps):
 
 
 _LABELS = {
+    "CUT_OPEN_CLAUSE":"句尾可能未完", "CUT_SPANS_TURN":"对白跨剪口", "CUT_NEEDS_SETUP":"核对前提",
+    "CUT_ACTIVE_AUDIO":"剪口两端有声", "CUT_EDGE_UNKNOWN":"剪口缺样本",
+    "CUT_LEVEL_STEP":"接话音量起伏",
+    "TRANSLATION_NEGATION":"核对否定语气", "TRANSLATION_CONDITION":"核对翻译条件",
+    "BILINGUAL_UNPAIRED":"核对双语配对",
     "LEVEL_UNMEASURED":"音量样本不完整", "POSSIBLE_DROPOUT":"短暂缺声风险",
     "LEVEL_DROP":"音量明显降低", "PEAK_RISK":"峰值偏高", "QUIET_CAPTION":"有字幕的低声段",
     "QUIET_TURN":"低声短句", "SYNC_UNMEASURED":"声音对照待复核", "PICTURE_UNMEASURED":"画面对照待复核",
@@ -81,12 +86,22 @@ _LABELS = {
 
 def _review_checks(report, fps):
     from studio_preview_audit import locate
+    from interview_review import join_context
     review = report["technical_review"]
     checks = []
-    for run in report["runs"][1:]:
-        t = float(run["program_frame"]/fps)
+    for join in join_context(report["runs"], fps):
+        t = join["program_sec"]
         row = locate(dict(program_range_sec=[t,t]),report["runs"],fps,review["total_frames"])
-        checks.append(dict(at=t,kind="cut",label="原片跳剪",note="核对剪口两侧的问答、画面和气口。",
+        a, b = join["source_out"], join["next_source_in"]
+        note, gap = "核对剪口两侧的问答、画面和气口。", None
+        if b > a:
+            note = (f"本地原片从 {a:.2f} 秒接至 {b:.2f} 秒，跳过 {b-a:.2f} 秒。"
+                    "若素材由多段拼成，请另对照整期时间。"
+                    "回看中间内容，确认没有省掉关键问题、否定或限制条件。")
+            gap = [a, b]
+        elif b < a:
+            note = f"从原片 {a:.2f} 秒回到 {b:.2f} 秒。请核对重排后的时间顺序和回应对象。"
+        checks.append(dict(at=t,kind="cut",label="原片跳剪",join=True,note=note,source_gap=gap,
                            window=row["listening_range_sec"],sources=row["source_ranges_sec"]))
     for item in review["issues"]:
         code = item["code"]
@@ -98,6 +113,7 @@ def _review_checks(report, fps):
         elif item.get("preview_dbfs") is not None and item.get("source_dbfs") is not None:
             note += f"起始窗口预览 {item['preview_dbfs']:.1f} dBFS，原片 {item['source_dbfs']:.1f} dBFS。"
         checks.append(dict(at=a,kind=item["kind"],label=label,note=note,
+                           priority=item.get("priority")=="HIGH" or item["severity"] in ("UNKNOWN","FAIL"),
                            window=item["listening_range_sec"],sources=item["source_ranges_sec"]))
     return sorted(checks,key=lambda c:c["at"])
 
@@ -180,10 +196,14 @@ def checklist(plan, report):
 
 
 def write_view(path, plan, report):
+    import studio_episode_view as episode
     data = checklist(plan,report)
     # Untrusted input goes through a non-executable JSON element and textContent.
     payload = json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c").replace(">","\\u003e")
-    Path(path).write_text(_TEMPLATE.replace("__VIEW_DATA__",payload),encoding="utf-8")
+    template = (_TEMPLATE.replace("__EPISODE_PANEL__", episode.PANEL)
+                .replace("__EPISODE_STYLE__", episode.STYLE)
+                .replace("__EPISODE_SCRIPT__", episode.SCRIPT))
+    Path(path).write_text(template.replace("__VIEW_DATA__",payload),encoding="utf-8")
     return {"items":len(data["checks"]),"listening_groups":len(data.get("groups",data["checks"])),
             "subtitle_warnings":data["caption_warning_count"],
             "brief_cues":sum(row["label"]=="短字幕" for row in data["checks"]),
@@ -220,6 +240,7 @@ time{color:#006453;font-family:monospace}#help{font-size:14px;color:#994713}code
 #part{margin-left:auto;min-width:3.5em}#detail{padding:9px 13px;background:#e3efe6;border-radius:8px;overflow-wrap:anywhere;font-size:14px}
 #detail p{margin:4px 0}#detail b{color:#006453;margin-right:8px}#list button.seen time:after{content:' ·';font-weight:900}#compare small{display:block;margin-top:5px}#stats{margin-bottom:4px}
 @media(max-width:820px){body{padding:14px}main{grid-template-columns:minmax(0,1fr);gap:16px}#list{max-height:none}#caption{font-size:16px}}
+__EPISODE_STYLE__
 </style></head>
 <body><header><strong>Director Video Studio　/　本机审片</strong><span>素材预览 · 等待本人看听</span></header>
 <main><section><h1>先完整看一遍，再复查剪口</h1>
@@ -233,6 +254,7 @@ time{color:#006453;font-family:monospace}#help{font-size:14px;color:#994713}code
 <small id="part" role="status"></small><button type="button" id="replay">重听本段</button></div>
 <div id="detail" aria-live="polite" hidden></div>
 <p id="help" role="status"></p>
+__EPISODE_PANEL__
 <details id="compare" hidden><summary>对照原片</summary>
 <label>在本机选择原片 <input id="openSource" type="file" accept="video/*"></label>
 <small id="sourceStatus" role="status">仅在本机播放。选择复查项后，这里会列出对应的原片区间。</small>
@@ -246,6 +268,7 @@ time{color:#006453;font-family:monospace}#help{font-size:14px;color:#994713}code
 "use strict";
 const el = id => document.getElementById(id);
 const data = JSON.parse(el("viewData").textContent), video = el("player"), original = el("original");
+__EPISODE_SCRIPT__
 el("sha").textContent = data.sha;
 const verdict={PASS:"已完成所列技术检查",REVIEW_ADVISORIES:"有待复查的提示",UNKNOWN:"部分项目未能确认"};
 el("stats").textContent = (data.status?verdict[data.status]+"　·　":"")+"画面对照 "+data.frames+" / "+data.total+" 帧　·　声音同步 "+data.windows+" 个窗口　·　短句音量 "+data.quiet_checks+" 处"
@@ -271,12 +294,12 @@ function jump(time,player=video,stop=null){
  else player.onloadedmetadata=()=>{player.currentTime=at;player.onloadedmetadata=null};
  player.play().catch(e=>{if(e.name!=="AbortError")el("help").textContent="请在播放器中点击播放，或使用本地播放器。"});
 }
-let pick=0, sourceURL=null, selected=[];
+let pick=0, sourceURL=null, selected=[], skipped=[];
 function sources(){
  el("links").replaceChildren();
- for(const [left,right] of selected){
+ for(const [left,right,description] of [...selected,...skipped]){
    const b=document.createElement("button");
-   b.textContent="原片 "+format(left)+" – "+format(right);
+   b.textContent=(description||"原片")+" "+format(left)+" – "+format(right);
    b.disabled=!sourceURL;
    b.onclick=()=>jump(left,original,right);
    el("links").appendChild(b);
@@ -320,10 +343,11 @@ function move(index){
 }
 el("prev").onclick=()=>move(pos-1);el("next").onclick=()=>move(pos+1);el("replay").onclick=()=>move(pos);
 function list(kind){
- pos=-1;picks=[];selected=[];sources();el("detail").hidden=true;
+ selectEpisode([]);
+ pos=-1;picks=[];selected=[];skipped=[];sources();el("detail").hidden=true;
  el("list").replaceChildren();
  for(const b of el("filters").children)b.setAttribute("aria-pressed",String(b.dataset.kind===kind));
- const rows=kind==="group"?data.groups:data.checks.filter(c=>kind==="all"||kind===c.kind);
+ const rows=kind==="group"?data.groups:data.checks.filter(c=>kind==="all"||kind===c.kind||(kind==="priority"&&c.priority));
  el("count").textContent=kind==="group"?data.checks.length+" 项，合并为 "+rows.length+" 段":rows.length+" 项";
  for (const row of rows){
    const b=document.createElement("button"), time=document.createElement("time");
@@ -335,11 +359,14 @@ function list(kind){
        b.setAttribute("aria-current","true");b.classList.add("seen");pos=picks.indexOf(b);stepper();
        const detail=el("detail");detail.replaceChildren();
        const parts=row.members?row.members.map(i=>data.checks[i]):[row];detail.hidden=false;
+       selectEpisode(parts);
        for(const point of parts){
          const p=document.createElement("p"),stamp=document.createElement("b");
          stamp.textContent=format(point.at)+"　"+point.label;p.append(stamp,document.createTextNode(point.note));detail.appendChild(p);
        }
-       selected=row.sources||[];sources();
+       selected=row.sources||[];
+       skipped=parts.filter(p=>p.source_gap).map(p=>[...p.source_gap,"回看跳过的原片"]);
+       sources();
        if(sourceURL)el("compare").open=true;
        if(row.window)jump(row.window[0],video,row.window[1]);else jump(row.at-2)};
    picks.push(b);el("list").appendChild(b);
@@ -348,6 +375,7 @@ function list(kind){
  if(!rows.length)el("list").textContent="本类没有自动标记，请按原片完整核对。";
 }
 const tabs=[["all","逐项"],["cut","剪口"],["text","字幕"],["sound","声音"]];
+if(data.checks.some(c=>c.priority))tabs.unshift(["priority","优先核听"]);
 if(data.groups?.length)tabs.unshift(["group","按段"]);
 for(const [key,title] of tabs){
  const b=document.createElement("button");b.textContent=title;b.dataset.kind=key;

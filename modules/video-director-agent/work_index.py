@@ -28,8 +28,8 @@ def legacy_output_roots(config=None):
     return list(dict.fromkeys(p.absolute() for p in roots))
 
 
-def load_records():
-    p = index_path()
+def load_records(path=None):
+    p = index_path() if path is None else Path(path)
     if not p.is_file():
         return []
     data = json.loads(p.read_text(encoding='utf-8-sig'))
@@ -71,12 +71,12 @@ def merge_records(cached, live):
     return unique
 
 
-def save_index(records, coverage):
+def save_index(records, coverage, *, target=None):
     """An explicit refresh updates this sole metadata index, never production state."""
-    path = index_path()
+    path = index_path() if target is None else Path(target)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {'schema_version': 1, 'updated_at': datetime.now(timezone.utc).isoformat(),
-            'coverage': coverage, 'works': merge_records(load_records(), records),
+            'coverage': coverage, 'works': merge_records(load_records(path), records),
             'policy': 'A historical FINAL delivery record remains production evidence even if its media disappears. No licensing or perceptual approval is inferred.'}
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, suffix='.tmp', delete=False) as f:
         json.dump(data, f, ensure_ascii=False, indent=2)

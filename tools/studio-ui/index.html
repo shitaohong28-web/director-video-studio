@@ -359,15 +359,16 @@
             </div>
             <div id="productionApproval">
             <div class="approval-notice">
-              <strong>人工批准红线：</strong>本工作台仅提供只读口令核对与版本哈希校验，<strong>绝不代签批准或触发 FINAL_MASTER 冻结</strong>。请完整观看真实成片后，在原对话中发送精确批准原话。
+              <strong>终审仅供核对。</strong> 工作台不会批准或冻结成片。只有当前版本通过交付检查后，才可由本人在原对话中确认完整看听并明确批准。
             </div>
             <div class="sub-box">
-              <h3 class="sub-title">当前版本精确批准原话</h3>
+              <h3 class="sub-title">当前版本终审状态</h3>
               <div class="phrase-row">
                 <code id="exactPhraseText" class="phrase-code">当前候选尚未满足认证条件</code>
-                <button id="copyPhraseBtn" class="btn btn-ghost" type="button">复制原话</button>
+                <button id="copyPhraseBtn" class="btn btn-ghost" type="button" disabled>复制原话</button>
               </div>
             </div>
+            <div id="approvalChecks" class="hidden">
             <div class="field field-wide">
               <span class="micro-label">粘贴待核对的用户原话（只读预检，防止旧版本/引号引用/否定句误判）</span>
               <input id="approvalInput" class="text-input" type="text" placeholder="在此粘贴完整批准句子...">
@@ -376,6 +377,7 @@
               <button id="verifyApprovalBtn" class="btn btn-primary" type="button">只读核验批准原话</button>
             </div>
             <pre id="approvalResultBox" class="code-box">等待核验...</pre>
+            </div>
             </div>
           </div>
         </section>

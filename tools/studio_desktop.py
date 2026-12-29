@@ -87,7 +87,7 @@ def save_inbox(root, raw, suffix):
     return name
 
 
-def previous(root, request):
+def previous(root, request, *, include_brief=False):
     """A render or revision must refer to a real, completed local text plan."""
     rid = request["run_id"]
     args = {"run_id": rid}
@@ -107,7 +107,23 @@ def previous(root, request):
     if (name != "studio-" + digest[:24] + suffix or digest != meta["transcript_sha256"]
             or raw != bridge._read(snapshot, bridge.MAX_TRANSCRIPT)):
         raise bridge.Refused("PLAN_CHANGED", "选段对应的原稿已改变，请重新生成方案。")
-    return report.get("target_duration_sec"), name, raw
+    saved = report.get("target_duration_sec"), name, raw
+    if not include_brief:
+        return saved
+    brief = {}
+    if report.get("status") == "PROPOSALS_READY":
+        data = bridge._read(snapshot.parent / "studio" / "edit_brief.json", bridge.MAX_REPORT)
+        if hashlib.sha256(data).hexdigest() != meta.get("brief_sha256"):
+            raise bridge.Refused("PLAN_CHANGED", "选段文件已改变，请重新比较。")
+        brief = bridge._decode(data)
+    return (*saved, brief)
+
+
+def _topic(request, fallback="访谈剪辑"):
+    value = request.get("topic", fallback)
+    if not isinstance(value, str) or not value.isprintable() or len(value) > 160:
+        bridge._invalid()
+    return value.strip() or "访谈剪辑"
 
 
 def revise(raw, old, new):
@@ -163,7 +179,7 @@ def _follow_handoff(root, permit, *, withdraw=False):
     result = bridge.dispatch("studio_summary", {"run_id": claimed}, root)
     if (result.get("status") == "DRAFT_ONLY" and result.get("run_id") == claimed
             and result.get("selected_option") == doc["plan"]["option"] and result.get("final") is False
-            and result.get("acl_cleanup") == "REVOKED" and result.get("human_approval") is False):
+            and result.get("acl_cleanup") == preview.isolation_fields()[1] and result.get("human_approval") is False):
         if not preview.verify_preview_binding(root, claimed, doc):
             raise bridge.Refused("HANDOFF_CHANGED", "返回的试剪与授权时的原片、字幕或方案不一致。")
         return result
@@ -173,17 +189,23 @@ def _follow_handoff(root, permit, *, withdraw=False):
 def project(workspace, request):
     root = bridge._workspace(workspace)
     op = request["action"]
+    if op == "acquire":
+        from studio_media_import import acquire
+        return acquire(root, request)
     if op in ("follow", "withdraw"):
         return _follow_handoff(root, request["permit_id"], withdraw=op == "withdraw")
     if op == "transcribe":
         from studio_speech import transcribe
         target = request["target"]
+        topic = _topic(request)
         if type(target) is not int or not 1 <= target <= 86400 or request["option"] not in ("A", "B"):
             bridge._invalid()
         speech = transcribe(root, request["media"], consent=request.get("rights"),
                             language=request.get("language", "auto"), refresh=request.get("refresh", False))
         plan = {"transcript": speech["source_name"], "target_duration_sec": target,
                 "option": request["option"]}
+        if topic != "访谈剪辑":
+            plan["topic"] = topic
         try:
             report = rpc(root, "studio_plan", plan)
             if not isinstance(report, dict) or ("status" not in report and "error" not in report):
@@ -194,6 +216,7 @@ def project(workspace, request):
         if "error" in report:
             return {**speech, "speech": dict(speech), "plan_error": report["error"]}
         return {**report, "speech": speech, "source_name": speech["source_name"]}
+    topic = _topic(request)
     if op in ("plan", "sample"):
         if op == "sample":
             raw, suffix = sample(), ".srt"
@@ -206,10 +229,14 @@ def project(workspace, request):
         target = request["target"]
     elif op == "replan":
         # Changing the budget must not silently return to the external/original SRT.
-        _, name, raw = previous(root, request)
+        _, name, raw, prior = previous(root, request, include_brief=True)
+        topic = _topic(request, prior.get("goal", "访谈剪辑"))
         target, suffix = request["target"], Path(name).suffix
     elif op in ("preview", "offer", "revise"):
-        target, name, raw = previous(root, request)
+        target, name, raw, prior = previous(root, request, include_brief=True)
+        topic = prior["goal"]
+        if _topic(request, topic) != topic:
+            raise bridge.Refused("PLAN_CHANGED", "主题有变化，请先重新比较 A / B 方案。")
         if op in ("preview", "offer"):
             if op == "offer" and request.get("handoff") is not True:
                 raise bridge.Refused("HANDOFF_CONSENT_REQUIRED", "请本人确认本次向助手提供一次试剪许可。")
@@ -223,10 +250,12 @@ def project(workspace, request):
             issued = preview.issue_cli([
                 "--workspace", str(root), "--media", str(media), "--transcript", name,
                 "--option", request["option"], "--target-duration-sec", str(target),
+                "--topic=" + topic,
                 "--rights-basis", "操作者在本机窗口确认有权使用选定原片，仅本次隔离试剪。",
                 "--timebase-evidence", "操作者在本机窗口确认本次转录与所选原片起点及时间轴相同。",
             ], expected_transcript_sha256=hashlib.sha256(raw).hexdigest(),
-               expected_media_sha256=request.get("asr_source"))
+               expected_media_sha256=request.get("asr_source"),
+               expected_edit=preview.edit_identity(prior, request["option"]))
             if "error" in issued or op == "offer":
                 return issued
             return rpc(root, "studio_preview", {"permit_id": issued["permit_id"]})
@@ -238,6 +267,8 @@ def project(workspace, request):
         bridge._invalid()
     plan = {"transcript": save_inbox(root, raw, suffix),
             "target_duration_sec": target, "option": request["option"]}
+    if topic != "访谈剪辑":
+        plan["topic"] = topic
     bridge._validate("studio_plan", plan)
     report = rpc(root, "studio_plan", plan)
     if "error" not in report:
