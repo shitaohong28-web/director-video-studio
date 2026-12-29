@@ -14,7 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 24
     env:
-      DVS_SOURCE: 6626599743563362253dba1573b0903189aff8e1
+      DVS_SOURCE: 300f2fbd358a2a8a06fd752b7c721c5ca108fd34
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'
@@ -49,6 +49,18 @@ jobs:
           "$DVS_MAC_PYTHON" -I -B -c "import sys,platform; print(sys.version, platform.machine())"
           ./Studio.command --check
           ./Studio.command --self-test
+          # Exercise the same interpreter search as a new Finder window. The
+          # account has no studio registration at this point, only stock tools.
+          /usr/bin/env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh ./Studio.command --doctor > "$RUNNER_TEMP/unregistered.json"
+          "$DVS_MAC_PYTHON" -I -B -X utf8 - "$RUNNER_TEMP/unregistered.json" <<'PY'
+          import json,sys
+          with open(sys.argv[1],encoding="utf-8") as h:
+              status=json.load(h)
+          assert status["features"]=={"text":"READY","preview":"NOT_CONFIGURED","speech":"NOT_CONFIGURED"}
+          assert status["isolation"]=="NOT_RUN" and len(status["tools"])==5
+          print("MAC_FINDER_SEARCH_PASS",status["features"])
+          PY
+          /usr/bin/env -u DVS_MAC_PYTHON -u PYTHONPATH -u PYTHONHOME /bin/sh ./Studio.command --window-check
       - name: Exercise the four pages, sample controls, cancellation and memory guard
         if: always() && steps.py.outcome == 'success'
         shell: bash

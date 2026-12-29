@@ -198,4 +198,3 @@ def human_checklist(observations):
         lines.append(f"- 剪口 {cut['join']} · 预览 {tc(cut['program_sec'])} · 回放 {tc(a)}–{tc(b)} · "
                      f"原片 {tc(out_at)} → {tc(in_at)} · 预览音量 {before} / {after} dBFS")
     return dict(total_joins=total, sampled_joins=sampled, items=items), lines
-
