@@ -1,0 +1,98 @@
+name: R22 macOS package verification
+on:
+  push:
+    branches: [verify-macos-r22-b49fc3]
+permissions:
+  contents: read
+jobs:
+  studio:
+    name: Studio / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 24
+    env:
+      DVS_SOURCE: efc4342dcb7408d81a00d5b7588e71688a47e2a6
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+      HOMEBREW_NO_ENV_HINTS: '1'
+    steps:
+      - name: Fetch and check the anonymous source archive
+        shell: bash
+        run: |
+          set -eu
+          uname -m
+          sw_vers
+          /usr/bin/curl -qfsSL --retry 4 --max-time 150 "https://codeload.github.com/$GITHUB_REPOSITORY/zip/$DVS_SOURCE" -o source.zip
+          /usr/bin/ditto -x -k source.zip .
+          mv "director-video-studio-$DVS_SOURCE" 'Studio 测试'
+          cd 'Studio 测试'
+          [ -x Studio.command ]
+          /bin/sh -n ./Studio.command
+          /usr/bin/find . -type f | wc -l
+      - name: Set up Python
+        id: py
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+          check-latest: false
+      - name: Launch shell, editor, local MCP and compare two cuts
+        shell: bash
+        env:
+          DVS_MAC_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: |
+          set -eu
+          cd 'Studio 测试'
+          "$DVS_MAC_PYTHON" -I -B -c "import sys,platform; print(sys.version, platform.machine())"
+          ./Studio.command --check
+          ./Studio.command --self-test
+      - name: Construct four native window pages
+        if: always() && steps.py.outcome == 'success'
+        shell: bash
+        env:
+          DVS_MAC_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: |
+          cd 'Studio 测试'
+          ./Studio.command --window-check
+      - name: Run installation, isolation, edit and timeline tests
+        if: always() && steps.py.outcome == 'success'
+        shell: bash
+        run: |
+          set -eu
+          cd 'Studio 测试'
+          export PYTHONPATH="$PWD/tools:$PWD/modules/video-director-agent:$PWD/modules/video-reviewer-agent"
+          python -B -X utf8 -m unittest -v test_r22_mac test_r22_review test_r22_edit
+      - name: Install public media utilities on the throwaway runner
+        id: dependencies
+        if: always() && steps.py.outcome == 'success'
+        shell: bash
+        run: |
+          brew install --quiet --force-bottle ffmpeg-full
+          brew list --versions ffmpeg-full
+      - name: Exercise isolated synthetic media, edit, preview, review and receipt
+        if: always() && steps.dependencies.outcome == 'success'
+        shell: bash
+        env:
+          DVS_MAC_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: |
+          set -eu
+          cd 'Studio 测试'
+          ./Studio.command --mac-smoke && exit 0
+          "$DVS_MAC_PYTHON" -I -B -X utf8 - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, str(Path('tools').resolve()))
+          import studio_mac, studio_mac_guard as guard
+          invoke = guard._run
+          def trace(*args):
+              code, out, err = invoke(*args)
+              if code:
+                  print("Synthetic diagnostic", code, out[-1200:], err[-2500:])
+              return code, out, err
+          guard._run = trace
+          studio_mac._smoke()
+          PY
+          exit 1
